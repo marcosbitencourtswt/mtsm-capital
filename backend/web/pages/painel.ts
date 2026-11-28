@@ -14,7 +14,7 @@ export interface Dashboard {
   overdue: Title[]; missingValue: Title[]; nextDue: Title[];
   debtPriority: { id: string; counterparty: string; rateBp: number; openCents: number; dueDate: string | null }[];
   thisMonth: { incomeCents: number; expenseCents: number; resultCents: number; cashBalanceCents: number } | null;
-  cashCents: number; hasCashAccounts: boolean; payableMonthCents: number; debtTotalCents: number;
+  cashCents: number; hasCashAccounts: boolean; cashPending: number; payableMonthCents: number; debtTotalCents: number;
 }
 export interface Spending { month: string; totalCents: number; fixedCents: number; variableCents: number; lastMonthTotalCents: number;
   items: { category: string; cents: number; lastMonthCents: number; avg3Cents: number; fixed: boolean }[];
@@ -47,8 +47,8 @@ export async function painel() {
   <div class="grid kpis">
     ${kpi(`Gasto em ${monthLabel(sp?.month ?? today().slice(0, 7)).toLowerCase()}`, money(sp?.totalCents ?? 0),
       delta == null ? "inclui contas do mês ainda não pagas" : `${delta > 0 ? "▲" : "▼"} ${money(Math.abs(delta))} vs mês passado`, "", true)}
-    ${d.hasCashAccounts ? kpi("Em contas", money(d.cashCents), `depois de pagar tudo: <b class="${d.projectedBalanceCents < 0 ? "neg" : ""}">${money(d.projectedBalanceCents)}</b>`, d.cashCents < 0 ? "neg" : "")
-      : kpi("Em contas", "—", `<button class="ghost sm" data-goto="bancos">Cadastrar saldo dos bancos</button>`)}
+    ${d.hasCashAccounts ? kpi("Em contas", money(d.cashCents), `depois de pagar tudo: <b class="${d.projectedBalanceCents < 0 ? "neg" : ""}">${money(d.projectedBalanceCents)}</b>${d.cashPending ? `<br><button class="ghost sm" data-goto="bancos">${d.cashPending} conta(s) sem saldo</button>` : ""}`, d.cashCents < 0 ? "neg" : "")
+      : kpi("Em contas", "—", `<button class="ghost sm" data-goto="bancos">${d.cashPending ? `Informar saldo de ${d.cashPending} conta(s)` : "Cadastrar saldo dos bancos"}</button>`)}
     ${kpi("A pagar até o fim do mês", money(d.payableMonthCents), "inclui as atrasadas")}
     ${kpi("Dívidas", money(d.debtTotalCents), "empréstimos + faturas em aberto", d.debtTotalCents ? "neg" : "")}
   </div>

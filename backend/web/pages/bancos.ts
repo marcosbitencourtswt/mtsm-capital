@@ -1,6 +1,7 @@
 /** Gerado ao separar a tela em módulos: pages/bancos. */
 import { esc, money, br, moneyInput, today, daysLeft } from "../fmt.js";
 import { rateOf as implicitRate } from "../juros.js";
+import { bankBadge } from "../banks.js";
 import { st, isAdmin, dlgForm, str, openDialog, centsOf, toast } from "../core.js";
 import { api, ApiError } from "../api.js";
 
@@ -9,7 +10,7 @@ export type AccType = "CHECKING" | "SAVINGS" | "INVESTMENT" | "CARD" | "LOAN" | 
 export interface Acc { id: string; type: AccType; name: string; institution: string | null; ownerPersonId: string | null; ownerName: string; active: boolean; notes: string | null;
   monthlyRateBp: number | null; rateSource: string | null; creditLimitCents: number | null; closingDay: number | null; dueDay: number | null;
   openingBalanceCents: number; openingDate: string; balanceCents: number | null; openCents: number; openCount: number; availableLimitCents: number | null;
-  overdueCents: number; overdueCount: number; maxDaysOverdue: number; negativado: boolean;
+  overdueCents: number; overdueCount: number; maxDaysOverdue: number; negativado: boolean; pending: boolean;
   nextDueDate: string | null; nextDueCents: number | null; daysToNext: number | null; }
 export interface Contact { id: string; name: string; kind: "EMPRESA" | "PESSOA"; email: string | null; phone: string | null; notes: string | null; products: number;
   openCents: number; openCount: number; nextDue: string | null; daysToNext: number | null; }
@@ -68,10 +69,11 @@ export async function bancosPage() {
       <div class="kpi"><div class="l">Cartões abertos</div><div class="v" style="font-size:18px">${money(o.cardsOpenCents)}</div><div class="muted">limite livre ${money(o.cardsLimitFreeCents)}</div></div>
       <div class="kpi"><div class="l">Patrimônio</div><div class="v ${o.netWorthCents < 0 ? "neg" : "pos"}" style="font-size:18px">${money(o.netWorthCents)}</div></div>
     </div></div>`;
-  const item = (a: Acc) => `<div class="item">
-    <div class="head"><span class="who">${esc(a.institution ? `${a.institution} · ${a.name}` : a.name)}</span>
-      <span class="amt">${isCashAcc(a.type) ? money(a.balanceCents ?? 0) : money(a.openCents)}</span></div>
-    <div class="meta"><span class="chip">${ACC_TYPE[a.type]}</span><span class="chip person">👤 ${esc(a.ownerName)}</span>
+  const item = (a: Acc) => `<div class="item${a.pending ? " pending" : ""}">
+    <div class="head"><span class="who bank-row">${bankBadge(a.institution ?? a.name)}<span>${esc(a.institution ? `${a.institution} · ${a.name}` : a.name)}</span></span>
+      <span class="amt">${a.pending ? `<span class="muted">${a.type === "LOAN" ? "parcelas a informar" : a.type === "CARD" ? "limite a informar" : "saldo a informar"}</span>`
+        : isCashAcc(a.type) ? money(a.balanceCents ?? 0) : money(a.openCents)}</span></div>
+    <div class="meta"><span class="chip">${ACC_TYPE[a.type]}</span><span class="chip person">👤 ${esc(a.ownerName)}</span>${a.pending ? `<span class="chip NO_VALUE">a completar</span>` : ""}
       ${a.overdueCount ? `<span class="chip OVERDUE">${a.overdueCount} atrasada(s) · ${a.maxDaysOverdue} dias · ${money(a.overdueCents)}</span>` : ""}
       ${a.type === "CARD" || a.type === "LOAN" ? `<span class="chip ${a.monthlyRateBp == null ? "NO_VALUE" : ""}">${rateTxt(a.monthlyRateBp)}</span>` : ""}
       ${a.negativado ? `<span class="chip OVERDUE">nome negativado</span>` : ""}
@@ -79,7 +81,9 @@ export async function bancosPage() {
     <div class="muted" style="margin-top:4px">${a.type === "CARD" ? `Limite ${a.creditLimitCents != null ? money(a.creditLimitCents) : "não informado"}${a.availableLimitCents != null ? ` · livre ${money(a.availableLimitCents)}` : ""}${a.closingDay ? ` · fecha dia ${a.closingDay}` : ""}${a.dueDay ? ` · vence dia ${a.dueDay}` : ""} · em aberto ${money(a.openCents)}`
       : a.type === "LOAN" ? `${a.openCount} parcela(s) em aberto · ${money(a.openCents)}${a.nextDueDate ? ` · próxima ${money(a.nextDueCents ?? 0)} em ${br(a.nextDueDate)}` : ""}`
       : `Saldo informado ${money(a.openingBalanceCents)} em ${br(a.openingDate)}`}${a.notes ? ` · ${esc(a.notes)}` : ""}</div>
-    <div class="actions"><button class="ghost sm" data-editacc="${a.id}">Editar</button>
+    <div class="actions">${a.pending ? (a.type === "LOAN" ? `<button class="sm" data-installments="${a.id}">Informar parcelas</button>`
+        : `<button class="sm" data-editacc="${a.id}">${a.type === "CARD" ? "Informar limite e fatura" : "Informar saldo de hoje"}</button>`) : ""}
+      <button class="ghost sm" data-editacc="${a.id}">Editar</button>
       ${a.type === "CARD" ? `<button class="ghost sm" data-bill="${a.id}">Nova fatura</button>` : ""}
       ${isCashAcc(a.type) ? `<button class="ghost sm" data-transfer="${a.id}">Transferir</button>` : ""}
       ${isCashAcc(a.type) || a.type === "CARD" ? `<label class="btnlike sm-like"><input type="file" accept=".ofx,.OFX,application/x-ofx,text/plain" data-ofx="${a.id}" style="position:absolute;width:1px;height:1px;opacity:0">Importar extrato</label>` : ""}
@@ -114,10 +118,12 @@ export function accForm(a?: Acc, known: string[] = []) {
     <div><label>Credor: banco, loja ou pessoa</label><input name="inst" list="banks" maxlength="80" value="${esc(a?.institution)}" placeholder="ex.: Nubank, João"></div>
     <div><label>Apelido</label><input name="name" required maxlength="80" value="${esc(a?.name ?? "")}" placeholder="ex.: Conta, Cartão roxo"></div>
     <div class="full"><label>De quem</label><select name="owner">${own(a?.ownerPersonId ?? st.me?.personId)}</select></div>
-    <div data-f="cash"><label>Saldo de hoje (R$)</label><input name="bal" inputmode="decimal" value="${a ? moneyInput(a.openingBalanceCents) : "0,00"}"></div>
+    <div data-f="cash"><label>Saldo de hoje (R$)</label><input name="bal" inputmode="decimal" value="${a ? (a.pending ? "" : moneyInput(a.openingBalanceCents)) : "0,00"}" ${a?.pending ? `placeholder="quanto tem hoje" required` : ""}></div>
     <div data-f="card"><label>Limite (R$)</label><input name="lim" inputmode="decimal" value="${a?.creditLimitCents != null ? moneyInput(a.creditLimitCents) : ""}"></div>
     <div data-f="card"><label>Dia que fecha</label><input name="close" type="number" min="1" max="31" value="${a?.closingDay ?? ""}"></div>
     <div data-f="card loan"><label>Dia que vence</label><input name="due" type="number" min="1" max="31" value="${a?.dueDay ?? ""}"></div>
+    ${a?.pending && a.type === "CARD" ? `<div data-f="card"><label>Fatura atual (R$)</label><input name="bill" inputmode="decimal" placeholder="0,00"></div>
+    <div data-f="card"><label>Vencimento da fatura</label><input name="billdue" type="date"></div>` : ""}
     ${a ? "" : `<div data-f="card"><label>Fatura atual (R$)</label><input name="bill" inputmode="decimal" placeholder="0,00"></div>
     <div data-f="card"><label>Vencimento da fatura</label><input name="billdue" type="date"></div>
     <div data-f="loan"><label>Valor da parcela (R$)</label><input name="inst_v" inputmode="decimal"></div>
@@ -189,8 +195,10 @@ export async function editAccount(id: string) {
     if (isCashAcc(a.type)) body.openingBalanceCents = centsOf(f, "bal", false) ?? 0;
     if (a.type === "CARD" || a.type === "LOAN") Object.assign(body, { monthlyRateBp: rateOf(f), rateSource: str(f, "src") || null, dueDay: intOf(f, "due"), negativado: f.has("neg") });
     if (a.type === "CARD") Object.assign(body, { creditLimitCents: centsOf(f, "lim", false), closingDay: intOf(f, "close") });
+    if (a.pending && a.type !== "LOAN") body.pending = false; // informou o saldo/limite: cadastro completo
     await api(`/accounts/${id}`, { method: "PATCH", body });
-    toast("Alterado.");
+    if (a.type === "CARD" && a.pending && centsOf(f, "bill", false)) await api(`/accounts/${id}/bill`, { method: "POST", body: { amountCents: centsOf(f, "bill"), dueDate: str(f, "billdue") } });
+    toast(a.pending ? "Cadastro completo." : "Alterado.");
   });
   wireAccForm(a.type);
 }
@@ -231,7 +239,7 @@ function creditors(cts: Contact[]) {
   const people = cts.filter(c => c.kind === "PESSOA" || c.openCents > 0);
   return `<div class="card" style="margin-top:20px"><div class="row spread"><h3 style="margin:0">Credores</h3><button class="sm" data-newcontact>+ Credor</button></div>
     <p class="muted">Quem empresta: bancos, lojas e pessoas (ex.: um amigo). Para cadastrar a dívida, use "+ Adicionar" → Empréstimo e escolha o credor.</p>
-    ${people.length ? `<div class="list">${people.map(c => `<div class="item"><div class="head"><span class="who">${c.kind === "PESSOA" ? "👤 " : ""}${esc(c.name)}</span>
+    ${people.length ? `<div class="list">${people.map(c => `<div class="item"><div class="head"><span class="who bank-row">${bankBadge(c.name, 28)}<span>${esc(c.name)}</span></span>
       <span class="amt">${c.openCents ? money(c.openCents) : "nada em aberto"}</span></div>
       <div class="meta">${c.openCount ? `<span class="chip">${c.openCount} parcela(s)</span>` : ""}${c.nextDue ? `<span class="muted">próxima ${br(c.nextDue)}</span> ${dChip(c.nextDue)}` : ""}
         ${c.phone ? `<span class="muted">📞 ${esc(c.phone)}</span>` : ""}${c.email ? `<span class="muted">✉️ ${esc(c.email)}</span>` : ""}</div>
@@ -253,4 +261,24 @@ export function newContact() {
 export async function editContact(id: string) {
   const c = (await api<Contact[]>("/contacts")).find(x => x.id === id); if (!c) return;
   openDialog(`Editar · ${c.name}`, contactForm(c), "Salvar", async f => { await api(`/contacts/${id}`, { method: "PATCH", body: contactBody(f) }); toast("Alterado."); });
+}
+
+/** Empréstimo "a completar": informar as parcelas (com juros calculado pelo que recebeu). */
+export async function installmentsDialog(id: string) {
+  const a = (await api<Acc[]>("/accounts")).find(x => x.id === id); if (!a) return;
+  openDialog(`Parcelas · ${a.institution ?? ""} ${a.name}`, `
+    <div><label>Valor da parcela (R$)</label><input name="inst_v" inputmode="decimal" required></div>
+    <div><label>Parcelas que faltam</label><input name="rem" type="number" min="1" max="480" required></div>
+    <div><label>Total de parcelas (se souber)</label><input name="tot" type="number" min="1" max="480"></div>
+    <div><label>Vencimento da mais antiga em aberto</label><input name="first" type="date" required></div>
+    <div><label>Quanto você recebeu (R$)</label><input name="recv" inputmode="decimal" placeholder="para calcular os juros"></div>
+    <p class="muted full" data-ratehint>Informe quanto recebeu, a parcela e o total de parcelas: o app calcula os juros sozinho.</p>
+    <p class="muted full">Parcela atrasada? Informe a data da mais antiga: o atraso aparece sozinho.</p>`, "Salvar parcelas", async f => {
+    const lr = loanRate(f);
+    const r = await api<{ created: number }>(`/accounts/${id}/installments`, { method: "POST", body: { installmentCents: centsOf(f, "inst_v"), remaining: Number(str(f, "rem")),
+      firstOpenDueDate: str(f, "first"), totalInstallments: intOf(f, "tot"), monthlyRateBp: lr.bp, rateSource: lr.source } });
+    toast(`${r.created} parcela(s) lançadas em Contas a pagar.`);
+  });
+  dlgForm.oninput = () => { const h = dlgForm.querySelector<HTMLElement>("[data-ratehint]"); if (!h) return;
+    try { h.innerHTML = loanRate(new FormData(dlgForm)).hint; } catch { h.textContent = "Confira os valores (use, por exemplo, 1.234,56)."; } };
 }

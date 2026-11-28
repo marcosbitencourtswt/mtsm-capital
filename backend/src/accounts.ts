@@ -30,6 +30,8 @@ export interface AccountInput {
   type: AccountType; name: string; institution?: string | null; ownerPersonId?: string | null;
   openingBalanceCents?: number; creditLimitCents?: number | null; closingDay?: number | null; dueDay?: number | null;
   monthlyRateBp?: number | null; rateSource?: string | null; notes?: string | null; negativado?: boolean;
+  /** Cadastro a completar: saldo/limite/parcelas ainda não informados. */
+  pending?: boolean;
   /** Cartão: fatura atual em aberto (vira conta a pagar). */
   currentBill?: { amountCents: number; dueDate: string } | null;
   /** Empréstimo: parcelas em aberto a partir da mais antiga não paga (as que já venceram aparecem como atrasadas). */
@@ -38,35 +40,50 @@ export interface AccountInput {
 
 export async function createAccount(db: Db, e: Entity, u: SessionUser, i: AccountInput) {
   await assertOwner(db, e, i.ownerPersonId);
-  if (i.type === "LOAN" && !i.loan) throw new AppError(422, "LOAN_REQUIRED", "Informe a parcela, quantas faltam e o vencimento da parcela mais antiga em aberto.");
+  if (i.type === "LOAN" && !i.loan && !i.pending) throw new AppError(422, "LOAN_REQUIRED", "Informe a parcela, quantas faltam e o vencimento da parcela mais antiga em aberto.");
   const inst = await institutionId(db, e, i.institution);
   return withTx(db, async c => {
     const r = await c.query(`INSERT INTO account (entity_code, institution_id, owner_person_id, type, name, opening_balance_cents, credit_limit_cents,
-        closing_day, due_day, monthly_rate_bp, rate_source, notes, created_by, negativado)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+        closing_day, due_day, monthly_rate_bp, rate_source, notes, created_by, negativado, pending)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
       [e, inst, i.ownerPersonId ?? null, i.type, i.name.trim(), ["CARD", "LOAN"].includes(i.type) ? 0 : i.openingBalanceCents ?? 0,
-       i.creditLimitCents ?? null, i.closingDay ?? null, i.dueDay ?? null, i.monthlyRateBp ?? null, i.rateSource?.trim() || null, i.notes?.trim() || null, u.id, i.negativado ?? false]);
+       i.creditLimitCents ?? null, i.closingDay ?? null, i.dueDay ?? null, i.monthlyRateBp ?? null, i.rateSource?.trim() || null, i.notes?.trim() || null, u.id, i.negativado ?? false, !!i.pending && !i.loan]);
     const id = r.rows[0].id as string;
     const label = i.institution?.trim() ? `${i.institution.trim()} · ${i.name.trim()}` : i.name.trim();
     if (i.type === "CARD" && i.currentBill && i.currentBill.amountCents > 0)
       await c.query(`INSERT INTO title (entity_code, kind, nature, counterparty, category, amount_cents, due_date, start_date, person_id, account_id, notes, created_by)
         VALUES ($1,'PAYABLE','CARD',$2,'CARTAO',$3,$4,current_date,$5,$6,'Fatura informada na carga inicial',$7)`,
         [e, `Fatura ${label}`, i.currentBill.amountCents, i.currentBill.dueDate, i.ownerPersonId ?? null, id, u.id]);
-    if (i.type === "LOAN" && i.loan) {
-      const { installmentCents, remaining, firstOpenDueDate } = i.loan;
-      const total = i.loan.totalInstallments ?? null, day = Number(firstOpenDueDate.slice(8, 10));
-      for (let k = 0; k < remaining; k++) {
-        const due = dueDateFor(addMonths(firstOpenDueDate.slice(0, 7), k).slice(0, 7), day);
-        const no = total ? total - remaining + k + 1 : null;
-        await c.query(`INSERT INTO title (entity_code, kind, nature, counterparty, category, amount_cents, due_date, start_date, person_id, account_id,
-            installment_no, installment_total, notes, created_by)
-          VALUES ($1,'PAYABLE','DEBT',$2,'DIVIDA',$3,$4,current_date,$5,$6,$7,$8,$9,$10)`,
-          [e, `${label}${no && total ? ` · parcela ${no}/${total}` : ` · parcela ${k + 1} de ${remaining}`}`, installmentCents, due, i.ownerPersonId ?? null, id,
-           no, total, "Parcela informada na carga inicial", u.id]);
-      }
-    }
+    if (i.type === "LOAN" && i.loan) await insertInstallments(c, e, u, id, label, i.ownerPersonId ?? null, i.loan);
     return { id };
   });
+}
+type LoanParams = NonNullable<AccountInput["loan"]>;
+async function insertInstallments(c: { query: Db["query"] }, e: Entity, u: SessionUser, id: string, label: string, owner: string | null, l: LoanParams) {
+  const { installmentCents, remaining, firstOpenDueDate } = l;
+  const total = l.totalInstallments ?? null, day = Number(firstOpenDueDate.slice(8, 10));
+  for (let k = 0; k < remaining; k++) {
+    const due = dueDateFor(addMonths(firstOpenDueDate.slice(0, 7), k).slice(0, 7), day);
+    const no = total ? total - remaining + k + 1 : null;
+    await c.query(`INSERT INTO title (entity_code, kind, nature, counterparty, category, amount_cents, due_date, start_date, person_id, account_id,
+        installment_no, installment_total, notes, created_by)
+      VALUES ($1,'PAYABLE','DEBT',$2,'DIVIDA',$3,$4,current_date,$5,$6,$7,$8,$9,$10)`,
+      [e, `${label}${no && total ? ` · parcela ${no}/${total}` : ` · parcela ${k + 1} de ${remaining}`}`, installmentCents, due, owner, id,
+       no, total, "Parcela informada no cadastro", u.id]);
+  }
+}
+/** Empréstimo cadastrado "a completar": informa as parcelas depois (e, se quiser, a taxa). */
+export async function addInstallments(db: Db, e: Entity, u: SessionUser, id: string, l: LoanParams & { monthlyRateBp?: number | null; rateSource?: string | null }) {
+  return withTx(db, async c => {
+    const a = (await c.query(`SELECT a.id, a.name, a.owner_person_id, i.name AS inst FROM account a LEFT JOIN institution i ON i.id = a.institution_id
+      WHERE a.entity_code = $1 AND a.id = $2 AND a.type = 'LOAN' FOR UPDATE OF a`, [e, id])).rows[0];
+    if (!a) throw new AppError(404, "ACCOUNT_NOT_FOUND", "Empréstimo não encontrado.");
+    const label = a.inst ? `${a.inst} · ${a.name}` : a.name;
+    await insertInstallments(c, e, u, id, label, a.owner_person_id, l);
+    await c.query(`UPDATE account SET pending = false${l.monthlyRateBp != null ? ", monthly_rate_bp = $3, rate_source = $4" : ""} WHERE id = $1 AND entity_code = $2`,
+      l.monthlyRateBp != null ? [id, e, l.monthlyRateBp, l.rateSource ?? null] : [id, e]);
+    return { id, created: l.remaining };
+  }).catch(err => { throw pgToAppError(err); });
 }
 
 export async function updateAccount(db: Db, e: Entity, id: string, p: Partial<Omit<AccountInput, "type" | "currentBill" | "loan">> & { active?: boolean }) {
@@ -77,6 +94,8 @@ export async function updateAccount(db: Db, e: Entity, id: string, p: Partial<Om
   for (const [k, col] of Object.entries(map)) if (k in p) { vals.push((p as Record<string, unknown>)[k]); sets.push(`${col} = $${vals.length + 2}`); }
   if (p.institution !== undefined) { vals.push(await institutionId(db, e, p.institution)); sets.push(`institution_id = $${vals.length + 2}`); }
   if (!sets.length) throw new AppError(400, "EMPTY", "Nada para alterar.");
+  // Completar o cadastro: o saldo informado é o de HOJE (o que entrou/saiu antes já está nele) e deixa de ser pendente.
+  if (p.pending === false) sets.push("opening_date = CASE WHEN pending AND type IN ('CHECKING','SAVINGS','INVESTMENT','CASH') THEN current_date ELSE opening_date END", "pending = false");
   const r = await db.query(`UPDATE account SET ${sets.join(", ")} WHERE entity_code = $1 AND id = $2 RETURNING id`, [e, id, ...vals]);
   if (!r.rowCount) throw new AppError(404, "ACCOUNT_NOT_FOUND", "Conta não encontrada.");
   // Trocou o dono do cartão/dívida: parcelas e faturas acompanham (as compras continuam de quem comprou).
@@ -147,7 +166,7 @@ export async function listAccounts(db: Db, e: Entity, asOf = todaySP()) {
     const openCents = linked.reduce((s, t) => s + t.open, 0);
     return {
       id: a.id, type: a.type as AccountType, name: a.name, institution: a.institution, ownerPersonId: a.owner_person_id, ownerName: a.owner_name ?? "Dos dois",
-      active: a.active, notes: a.notes, monthlyRateBp: a.monthly_rate_bp, rateSource: a.rate_source, negativado: a.negativado,
+      active: a.active, pending: a.pending as boolean, notes: a.notes, monthlyRateBp: a.monthly_rate_bp, rateSource: a.rate_source, negativado: a.negativado,
       creditLimitCents: a.credit_limit_cents == null ? null : Number(a.credit_limit_cents), closingDay: a.closing_day, dueDay: a.due_day,
       openingBalanceCents: Number(a.opening_balance_cents), openingDate: a.opening_date_s,
       balanceCents: isCash ? Number(a.opening_balance_cents) + (flows.get(a.id) ?? 0) + transfers : null,
@@ -388,9 +407,10 @@ export async function importAccounts(db: Db, e: Entity, u: SessionUser, items: I
       if (raw.owner && !p) throw new AppError(422, "OWNER", `Pessoa "${raw.owner}" não cadastrada em Pessoas da casa.`);
       const { owner: _o, ...rest } = raw;
       const i = validate({ ...rest, ownerPersonId: p?.id ?? null });
-      if (i.type === "LOAN" && !i.loan) throw new AppError(422, "LOAN_REQUIRED", "Dívida sem parcela: informe valor da parcela, quantas faltam e o vencimento da mais antiga em aberto (valor único = 1 parcela).");
+      if (i.type === "LOAN" && !i.loan && !i.pending) throw new AppError(422, "LOAN_REQUIRED", "Dívida sem parcela: informe valor da parcela, quantas faltam e o vencimento da mais antiga em aberto (valor único = 1 parcela).");
       const key = `${i.type}|${(i.institution ?? "").trim().toLowerCase()}|${i.name.trim().toLowerCase()}|${i.ownerPersonId ?? ""}`;
-      const summary = i.type === "CARD" ? `limite ${fmt(i.creditLimitCents)} · fecha ${i.closingDay ?? "—"} · vence ${i.dueDay ?? "—"} · fatura ${fmt(i.currentBill?.amountCents)}${i.currentBill ? ` em ${i.currentBill.dueDate.split("-").reverse().join("/")}` : ""}`
+      const summary = i.pending ? (i.type === "LOAN" ? "a completar: parcelas a informar" : i.type === "CARD" ? "a completar: limite e fatura a informar" : "a completar: saldo a informar")
+        : i.type === "CARD" ? `limite ${fmt(i.creditLimitCents)} · fecha ${i.closingDay ?? "—"} · vence ${i.dueDay ?? "—"} · fatura ${fmt(i.currentBill?.amountCents)}${i.currentBill ? ` em ${i.currentBill.dueDate.split("-").reverse().join("/")}` : ""}`
         : i.type === "LOAN" ? `${i.loan?.remaining ?? 0}× ${fmt(i.loan?.installmentCents)} · 1ª em aberto ${i.loan?.firstOpenDueDate.split("-").reverse().join("/") ?? "—"}${i.negativado ? " · negativado" : ""}`
         : `saldo ${fmt(i.openingBalanceCents ?? 0)}`;
       const rate = i.monthlyRateBp != null ? ` · juros ${(i.monthlyRateBp / 100).toLocaleString("pt-BR")}% a.m.` : "";

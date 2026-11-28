@@ -1315,3 +1315,25 @@ describe("Painel: gastos por categoria, saldo e conversão em dívida", () => {
     expect(d.nextDue.map(x => x.dueDate)).toEqual(sorted);
   });
 });
+
+describe("Cadastro a completar (banco, cartão e empréstimo sem valores ainda)", () => {
+  it("cadastra pendente, não soma saldo, e completa depois (saldo de hoje e parcelas)", async () => {
+    const before = (await req("GET", `${P}/dashboard`)).json as { cashCents: number; cashPending: number };
+    const conta = await req("POST", `${P}/accounts`, { type: "CHECKING", name: "Conta", institution: "Banco Pendente", pending: true });
+    const emp = await req("POST", `${P}/accounts`, { type: "LOAN", name: "Empréstimo", institution: "App Pendente", pending: true });
+    expect(conta.status).toBe(201); expect(emp.status).toBe(201);
+    expect((await req("POST", `${P}/accounts`, { type: "LOAN", name: "Sem nada", institution: "X" })).status).toBe(422); // sem parcelas e sem "a completar"
+    const mid = (await req("GET", `${P}/dashboard`)).json as { cashCents: number; cashPending: number };
+    expect(mid.cashPending).toBe(before.cashPending + 1);
+    expect(mid.cashCents).toBe(before.cashCents);
+    // informar o saldo de hoje completa o cadastro
+    expect((await req("PATCH", `${P}/accounts/${conta.json.id}`, { openingBalanceCents: 123400, pending: false })).status).toBe(200);
+    const a = ((await req("GET", `${P}/accounts`)).json as { id: string; pending: boolean; balanceCents: number }[]).find(x => x.id === conta.json.id)!;
+    expect(a).toMatchObject({ pending: false, balanceCents: 123400 });
+    // parcelas do empréstimo depois, com a taxa
+    const r = await req("POST", `${P}/accounts/${emp.json.id}/installments`, { installmentCents: 10000, remaining: 3, totalInstallments: 12, firstOpenDueDate: "2027-01-10", monthlyRateBp: 292, rateSource: "Calculado" });
+    expect(r.status).toBe(201); expect(r.json.created).toBe(3);
+    const l = ((await req("GET", `${P}/accounts`)).json as { id: string; pending: boolean; openCount: number; monthlyRateBp: number }[]).find(x => x.id === emp.json.id)!;
+    expect(l).toMatchObject({ pending: false, openCount: 3, monthlyRateBp: 292 });
+  });
+});

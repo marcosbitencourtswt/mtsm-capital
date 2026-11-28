@@ -1,6 +1,6 @@
 import { painel } from "./pages/painel.js";
 import { adminPage, newUser, editUser, resetUser, downloadBackup } from "./pages/admin.js";
-import { bancosPage, newAccount, editAccount, billDialog, editTransfer, transferDialog, newContact, editContact } from "./pages/bancos.js";
+import { bancosPage, newAccount, editAccount, billDialog, editTransfer, transferDialog, newContact, editContact, installmentsDialog } from "./pages/bancos.js";
 import { combinadosPage, infractionDialog, blameDialog, planDialog, closeDialog, settleDialog, editRule } from "./pages/combinados.js";
 import { pedidosPage, type PReq } from "./pages/pedidos.js";
 import { indicadoresPage } from "./pages/indicadores.js";
@@ -220,6 +220,7 @@ view.addEventListener("click", async e => {
     else if (d.infraction !== undefined) await infractionDialog();
     else if (d.newacc !== undefined) await newAccount();
     else if (d.convert !== undefined) await convertDialog();
+    else if (d.installments) await installmentsDialog(d.installments);
     else if (d.newcontact !== undefined) newContact();
     else if (d.editcontact) await editContact(d.editcontact);
     else if (d.editacc) await editAccount(d.editacc);

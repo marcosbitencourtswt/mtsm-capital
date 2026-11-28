@@ -284,13 +284,14 @@ export async function dashboard(db: Db, e: Entity, asOf = todaySP()) {
   const st = await statement(db, e, month, month, asOf);
   // Dinheiro em contas (saldo derivado de cada conta). Import tardio: accounts.ts importa este módulo.
   const { listAccounts } = await import("./accounts.js");
-  const cashAccs = (await listAccounts(db, e, asOf)).filter(a => a.active && a.balanceCents != null);
+  const allCash = (await listAccounts(db, e, asOf)).filter(a => a.active && a.balanceCents != null);
+  const cashAccs = allCash.filter(a => !a.pending), cashPending = allCash.length - cashAccs.length;
   const cashCents = cashAccs.reduce((s, a) => s + (a.balanceCents ?? 0), 0);
   const monthEnd = addMonths(month, 1).slice(0, 10), in30 = addDays(asOf, 30);
   const dueMonth = pay.filter(t => !t.dueDate || t.dueDate < monthEnd);
   return {
     asOf,
-    cashCents, hasCashAccounts: cashAccs.length > 0,
+    cashCents, hasCashAccounts: cashAccs.length > 0, cashPending,
     payableMonthCents: sumOpen(dueMonth),                     // vence até o fim do mês (inclui atrasadas)
     debtTotalCents: sumOpen(pay.filter(t => t.nature === "DEBT" || t.nature === "CARD")),
     payableOpenCents: sumOpen(pay),

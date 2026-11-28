@@ -83,7 +83,7 @@ const day = z.number().int().min(1).max(31).nullable().optional();
 const accountCreate = z.object({ type: accountType, name: text(80), institution: z.string().trim().max(80).nullable().optional(), ownerPersonId: personRef,
   openingBalanceCents: z.number().int().min(-1e11).max(1e11).optional(), creditLimitCents: cents.nullable().optional(), closingDay: day, dueDay: day,
   monthlyRateBp: z.number().int().min(0).max(100000).nullable().optional(), rateSource: z.string().trim().max(80).nullable().optional(), notes: z.string().trim().max(300).nullable().optional(), negativado: z.boolean().optional(),
-  currentBill: z.object({ amountCents: cents, dueDate: isoDate }).strict().nullable().optional(),
+  currentBill: z.object({ amountCents: cents, dueDate: isoDate }).strict().nullable().optional(), pending: z.boolean().optional(),
   loan: z.object({ installmentCents: positiveCents, remaining: z.number().int().min(1).max(480), firstOpenDueDate: isoDate, totalInstallments: z.number().int().min(1).max(480).nullable().optional() }).strict().nullable().optional() }).strict();
 const accountPatch = accountCreate.omit({ type: true, currentBill: true, loan: true }).partial().extend({ active: z.boolean().optional() }).strict();
 const billInput = z.object({ amountCents: positiveCents, dueDate: isoDate }).strict();
@@ -452,6 +452,10 @@ export function createApp(db: Db, opts: { cronSecret?: string; secureCookies?: b
   v1.get("/:entity/accounts", async c => c.json(await accounts.listAccounts(db, c.get("entity"), asOf(c))));
   v1.post("/:entity/accounts", async c => c.json(await accounts.createAccount(db, c.get("entity"), c.get("user"), await body(c, accountCreate)), 201));
   v1.patch("/:entity/accounts/:id", async c => c.json(await accounts.updateAccount(db, c.get("entity"), param(c, "id"), await body(c, accountPatch))));
+  v1.post("/:entity/accounts/:id/installments", async c => c.json(await accounts.addInstallments(db, c.get("entity"), c.get("user"), param(c, "id"),
+    await body(c, z.object({ installmentCents: positiveCents, remaining: z.number().int().min(1).max(480), firstOpenDueDate: isoDate,
+      totalInstallments: z.number().int().min(1).max(480).nullable().optional(), monthlyRateBp: z.number().int().min(0).max(100000).nullable().optional(),
+      rateSource: z.string().trim().max(80).nullable().optional() }).strict())), 201));
   v1.post("/:entity/accounts/:id/bill", async c => c.json(await accounts.addCardBill(db, c.get("entity"), c.get("user"), param(c, "id"), await body(c, billInput)), 201));
   // Extrato OFX: prévia (classifica) e gravação (o que o usuário conferiu).
   v1.post("/:entity/import/statement/preview", async c => {

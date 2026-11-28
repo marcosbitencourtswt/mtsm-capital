@@ -108,10 +108,23 @@ try {
   await adm.click("[data-convert]"); await adm.waitForSelector("#dlg .conv");
   const amigo = adm.locator("#dlg .conv label", { hasText: "Amigo E2E" });
   check(await amigo.locator("input").isChecked(), "empréstimo marcado sozinho pela observação");
-  for (const box of await adm.locator("#dlg .conv input:checked").all()) if (!(await box.evaluate(b => b.closest("label")!.textContent!.includes("Amigo E2E")))) await box.uncheck();
+  for (const box of await adm.locator("#dlg .conv input:checked").all()) if (!(await box.evaluate((b: Element) => b.closest("label")!.textContent!.includes("Amigo E2E")))) await box.uncheck();
   await adm.click("#dlg button[type=submit]"); await adm.waitForTimeout(700);
   const conv = await adm.evaluate(async () => (await (await fetch("/api/v1/personal/titles?kind=PAYABLE&status=open")).json()).find((t: { counterparty: string }) => t.counterparty === "Amigo E2E"));
   check(conv?.nature === "DEBT", "conta convertida em dívida");
+
+  // cadastro a completar: empréstimo sem parcelas → "Informar parcelas"
+  const pend = await adm.evaluate(async () => (await (await fetch("/api/v1/personal/accounts", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ type: "LOAN", name: "Empréstimo", institution: "App Pendente E2E", pending: true }) })).json()).id);
+  await adm.goto(`${U}/#bancos`); await adm.reload(); await adm.waitForSelector(`[data-installments="${pend}"]`);
+  check((await adm.locator(".item.pending .bank-badge").count()) >= 1, "cadastro pendente aparece com selo e 'a completar'");
+  await adm.click(`[data-installments="${pend}"]`); await adm.waitForSelector("#dlg [name=inst_v]");
+  await adm.fill("#dlg [name=inst_v]", "100,00"); await adm.fill("#dlg [name=rem]", "12"); await adm.fill("#dlg [name=tot]", "12");
+  await adm.fill("#dlg [name=first]", "2030-05-10"); await adm.fill("#dlg [name=recv]", "1.000,00");
+  check(((await adm.textContent("#dlg [data-ratehint]")) ?? "").includes("2,92% ao mês"), "parcelas: juros calculado ao digitar");
+  await adm.click("#dlg button[type=submit]"); await adm.waitForTimeout(700);
+  const pl = await adm.evaluate(async (id: string) => (await (await fetch("/api/v1/personal/accounts")).json()).find((a: { id: string }) => a.id === id), pend);
+  check(pl?.pending === false && pl?.openCount === 12 && pl?.monthlyRateBp === 292, "empréstimo completado com parcelas e taxa");
 
   // todas as telas abrem sem erro
   for (const t of ["painel", "pedidos", "combinados", "bancos", "pagar", "receber", "extrato", "indicadores", "ranking", "pessoas", "futuro", "admin", "config"]) {
