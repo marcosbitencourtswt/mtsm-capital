@@ -15,6 +15,7 @@ import * as receipts from "./receipts.js";
 import * as bridge from "./bridge.js";
 import * as backup from "./backup.js";
 import { report } from "./report.js";
+import { spending } from "./spending.js";
 import type { SessionUser } from "./auth.js";
 import { z } from "zod";
 import { actorStore, type Db } from "./db.js";
@@ -440,6 +441,14 @@ export function createApp(db: Db, opts: { cronSecret?: string; secureCookies?: b
   v1.get("/:entity/contacts", async c => c.json(await contacts.listContacts(db, c.get("entity"), asOf(c))));
   v1.post("/:entity/contacts", async c => c.json(await contacts.createContact(db, c.get("entity"), await body(c, contactIn)), 201));
   v1.patch("/:entity/contacts/:id", async c => c.json(await contacts.updateContact(db, c.get("entity"), param(c, "id"), await body(c, contactIn.partial()))));
+  v1.post("/:entity/titles/convert-debt", async c => {
+    const i = await body(c, z.object({ titleIds: z.array(uuid).min(1).max(200) }).strict());
+    return c.json(await accounts.convertToDebt(db, c.get("entity"), c.get("user"), i.titleIds));
+  });
+  v1.get("/:entity/spending", async c => {
+    const m = c.req.query("month"); if (m && !/^\d{4}-\d{2}$/.test(m)) throw new AppError(400, "INVALID_PARAM", "month inválido.");
+    return c.json(await spending(db, c.get("entity"), m ?? undefined));
+  });
   v1.get("/:entity/accounts", async c => c.json(await accounts.listAccounts(db, c.get("entity"), asOf(c))));
   v1.post("/:entity/accounts", async c => c.json(await accounts.createAccount(db, c.get("entity"), c.get("user"), await body(c, accountCreate)), 201));
   v1.patch("/:entity/accounts/:id", async c => c.json(await accounts.updateAccount(db, c.get("entity"), param(c, "id"), await body(c, accountPatch))));

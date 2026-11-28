@@ -3,7 +3,7 @@ import { withTx } from "./db.js";
 import {
   type Title, type TitleView, type Kind, type Nature, type InterestModel, type Realized,
   viewTitle, classifySettlement, emptyRealized, guardCheck, simulate, pctOf,
-  todaySP, monthStart, addMonths, dueDateFor,
+  todaySP, monthStart, addMonths, addDays, dueDateFor,
 } from "./domain/finance.js";
 
 export type Entity = "PERSONAL" | "BYTE4TECH";
@@ -282,16 +282,26 @@ export async function dashboard(db: Db, e: Entity, asOf = todaySP()) {
   const debts = pay.filter(t => t.nature === "DEBT");
   const month = asOf.slice(0, 7);
   const st = await statement(db, e, month, month, asOf);
+  // Dinheiro em contas (saldo derivado de cada conta). Import tardio: accounts.ts importa este módulo.
+  const { listAccounts } = await import("./accounts.js");
+  const cashAccs = (await listAccounts(db, e, asOf)).filter(a => a.active && a.balanceCents != null);
+  const cashCents = cashAccs.reduce((s, a) => s + (a.balanceCents ?? 0), 0);
+  const monthEnd = addMonths(month, 1).slice(0, 10), in30 = addDays(asOf, 30);
+  const dueMonth = pay.filter(t => !t.dueDate || t.dueDate < monthEnd);
   return {
     asOf,
+    cashCents, hasCashAccounts: cashAccs.length > 0,
+    payableMonthCents: sumOpen(dueMonth),                     // vence até o fim do mês (inclui atrasadas)
+    debtTotalCents: sumOpen(pay.filter(t => t.nature === "DEBT" || t.nature === "CARD")),
     payableOpenCents: sumOpen(pay),
     receivableOpenCents: sumOpen(rec),
-    projectedBalanceCents: sumOpen(rec) - sumOpen(pay),
+    // Saldo previsto = o que tem nas contas + o que vai receber − o que tem a pagar (tudo em aberto).
+    projectedBalanceCents: cashCents + sumOpen(rec) - sumOpen(pay),
     debtOpenCents: sumOpen(debts),
     debtInterestCents: debts.reduce((s, t) => s + t.interestCents, 0),
     overdue: open.filter(t => t.status === "OVERDUE"),
     missingValue: open.filter(t => t.status === "NO_VALUE"),
-    nextDue: open.filter(t => t.dueDate && t.dueDate >= asOf).slice(0, 10),
+    nextDue: open.filter(t => t.dueDate && t.dueDate >= asOf && t.dueDate <= in30).sort((x, y) => x.dueDate!.localeCompare(y.dueDate!)), // todas dos próximos 30 dias
     debtPriority: [...debts].sort((a, b) => b.rateBp - a.rateBp || a.openCents - b.openCents)
       .map(t => ({ id: t.id, counterparty: t.counterparty, rateBp: t.rateBp, openCents: t.openCents, dueDate: t.dueDate })),
     thisMonth: st.months[0] ?? null,

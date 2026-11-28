@@ -44,20 +44,21 @@ try {
   // gasto rápido com conta de origem
   const acc = await adm.evaluate(async () => (await (await fetch("/api/v1/personal/accounts", { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ type: "CHECKING", name: "Conta E2E", institution: "Banco E2E", openingBalanceCents: 100000 }) })).json()).id);
-  await adm.reload(); await adm.waitForSelector("#quick");
-  await adm.fill("#quick [name=v]", "12,34"); await adm.fill("#quick [name=d]", "Padaria E2E");
-  await adm.selectOption("#quick [name=src]", `acc:${acc}`); await adm.click("#quick button");
+  await adm.reload(); await adm.waitForSelector("#fab:not([hidden])");
+  await adm.click("#fab"); await adm.waitForSelector("#dlg [name=v]");
+  await adm.fill("#dlg [name=v]", "12,34"); await adm.fill("#dlg [name=d]", "Padaria E2E");
+  await adm.selectOption("#dlg [name=src]", `acc:${acc}`); await adm.click("#dlg button[type=submit]");
   await adm.waitForTimeout(600);
   const bal = await adm.evaluate(async (id: string) => (await (await fetch("/api/v1/personal/accounts")).json()).find((a: { id: string }) => a.id === id).balanceCents, acc);
   check(bal === 100000 - 1234, "Já gastei desconta da conta escolhida");
 
   // mesmo formulário: "ainda não paguei" mostra o vencimento e cria conta a pagar (não mexe no saldo)
-  await adm.waitForSelector("#quick");
-  check(await adm.isHidden("#quick [data-due]"), "vencimento escondido quando já pagou");
-  await adm.selectOption("#quick [name=src]", "later");
-  check(await adm.isVisible("#quick [data-due]"), "vencimento aparece quando ainda não pagou");
-  await adm.fill("#quick [name=v]", "50,00"); await adm.fill("#quick [name=d]", "Conta Futura E2E"); await adm.fill("#quick [name=due]", "2030-01-10");
-  await adm.click("#quick button"); await adm.waitForTimeout(600);
+  await adm.click("#fab"); await adm.waitForSelector("#dlg [name=v]");
+  check(await adm.isHidden("#dlg [data-due]"), "vencimento escondido quando já pagou");
+  await adm.selectOption("#dlg [name=src]", "later");
+  check(await adm.isVisible("#dlg [data-due]"), "vencimento aparece quando ainda não pagou");
+  await adm.fill("#dlg [name=v]", "50,00"); await adm.fill("#dlg [name=d]", "Conta Futura E2E"); await adm.fill("#dlg [name=due]", "2030-01-10");
+  await adm.click("#dlg button[type=submit]"); await adm.waitForTimeout(600);
   const fut = await adm.evaluate(async () => (await (await fetch("/api/v1/personal/titles?kind=PAYABLE&status=open")).json()).find((t: { counterparty: string }) => t.counterparty === "Conta Futura E2E"));
   const balFut = await adm.evaluate(async (id: string) => (await (await fetch("/api/v1/personal/accounts")).json()).find((a: { id: string }) => a.id === id).balanceCents, acc);
   check(fut?.dueDate === "2030-01-10" && fut?.openCents === 5000 && balFut === bal, "ainda não paguei vira conta a pagar com vencimento");
@@ -71,11 +72,13 @@ try {
   check(await adm.locator("#juros-out details tr").count() === 13, "calculadora mostra a tabela das parcelas");
 
   // receita: "ainda vou receber" vira conta a receber
-  await adm.goto(`${U}/#painel`); await adm.reload(); await adm.waitForSelector("#quick-in");
-  await adm.selectOption("#quick-in [name=src]", "later");
-  check(await adm.isVisible("#quick-in [data-due]"), "receita: data prevista aparece quando ainda vai receber");
-  await adm.fill("#quick-in [name=v]", "300,00"); await adm.fill("#quick-in [name=d]", "Receita Futura E2E"); await adm.fill("#quick-in [name=due]", "2030-02-10");
-  await adm.click("#quick-in button"); await adm.waitForTimeout(600);
+  await adm.goto(`${U}/#painel`); await adm.reload(); await adm.waitForSelector("#fab:not([hidden])");
+  await adm.click("#fab"); await adm.waitForSelector("#dlg [data-launch=receita]"); await adm.click("#dlg [data-launch=receita]");
+  await adm.waitForSelector("#dlg [name=c] option[value=SERVICOS]", { state: "attached" });
+  await adm.selectOption("#dlg [name=src]", "later");
+  check(await adm.isVisible("#dlg [data-due]"), "receita: data prevista aparece quando ainda vai receber");
+  await adm.fill("#dlg [name=v]", "300,00"); await adm.fill("#dlg [name=d]", "Receita Futura E2E"); await adm.fill("#dlg [name=due]", "2030-02-10");
+  await adm.click("#dlg button[type=submit]"); await adm.waitForTimeout(600);
   const rec = await adm.evaluate(async () => (await (await fetch("/api/v1/personal/titles?kind=RECEIVABLE&status=open")).json()).find((t: { counterparty: string }) => t.counterparty === "Receita Futura E2E"));
   check(rec?.openCents === 30000 && rec?.dueDate === "2030-02-10", "ainda vou receber vira conta a receber");
 
@@ -96,6 +99,19 @@ try {
   check(cr?.openCents === 120000 && cr?.kind === "PESSOA" && cr?.nextDue === "2030-03-10", "credor mostra quanto falta e a próxima parcela");
   await adm.reload(); await adm.waitForSelector("[data-newcontact]");
   check(/faltam \d+ dias/.test(await adm.innerText("#view")), "mostra quantos dias faltam");
+
+  // Painel: para onde foi o dinheiro + conversão de empréstimo cadastrado como conta
+  await adm.evaluate(async () => { await fetch("/api/v1/personal/titles", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ kind: "PAYABLE", nature: "EXPENSE", counterparty: "Amigo E2E", category: "OUTROS", amountCents: 70000, dueDate: "2030-04-10", notes: "Emprestimo" }) }); });
+  await adm.goto(`${U}/#painel`); await adm.reload(); await adm.waitForSelector("[data-convert]");
+  check((await adm.innerText("#view")).includes("Para onde foi o dinheiro"), "Painel mostra para onde foi o dinheiro");
+  await adm.click("[data-convert]"); await adm.waitForSelector("#dlg .conv");
+  const amigo = adm.locator("#dlg .conv label", { hasText: "Amigo E2E" });
+  check(await amigo.locator("input").isChecked(), "empréstimo marcado sozinho pela observação");
+  for (const box of await adm.locator("#dlg .conv input:checked").all()) if (!(await box.evaluate(b => b.closest("label")!.textContent!.includes("Amigo E2E")))) await box.uncheck();
+  await adm.click("#dlg button[type=submit]"); await adm.waitForTimeout(700);
+  const conv = await adm.evaluate(async () => (await (await fetch("/api/v1/personal/titles?kind=PAYABLE&status=open")).json()).find((t: { counterparty: string }) => t.counterparty === "Amigo E2E"));
+  check(conv?.nature === "DEBT", "conta convertida em dívida");
 
   // todas as telas abrem sem erro
   for (const t of ["painel", "pedidos", "combinados", "bancos", "pagar", "receber", "extrato", "indicadores", "ranking", "pessoas", "futuro", "admin", "config"]) {

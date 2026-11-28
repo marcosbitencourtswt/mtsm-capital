@@ -43,7 +43,7 @@ export async function pedidosPage() {
       ${st.me?.conductOnly ? "" : `<div><label>Para quem</label><select name="person">${personOptions(st.me?.personId ?? null)}</select></div>`}
       <div class="full"><button>Pedir autorização</button></div>
     </form></div>
-  ${st.me?.conductOnly ? await receiptCard() : ""}
+  ${await receiptCard()}
   <div class="card"><h3>${judge ? "Meus pedidos" : "Seus pedidos"}</h3>${mine.length ? `<ul class="imp">${mine.map(row).join("")}</ul>` : `<p class="muted">Nenhum pedido ainda.</p>`}</div>
   ${others.length ? `<div class="card"><h3>Decididos recentemente</h3><ul class="imp">${others.map(row).join("")}</ul></div>` : ""}`;
 }

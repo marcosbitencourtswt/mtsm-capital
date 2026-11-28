@@ -142,6 +142,9 @@ export function simulate(strategy: SimResult["strategy"], input: SimInput): SimR
 
 /* ---------- Datas ---------- */
 export function todaySP(): string { return new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }); }
+export function addDays(iso: string, n: number): string {
+  const d = new Date(`${iso.slice(0, 10)}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10);
+}
 export function monthStart(isoMonth: string): string { return `${isoMonth.slice(0, 7)}-01`; }
 export function addMonths(isoMonth: string, n: number): string {
   const [y, m] = isoMonth.split("-").map(Number) as [number, number];

@@ -1275,3 +1275,43 @@ describe("Credores (pessoas de fora da família)", () => {
     expect(((await req("GET", `${P}/contacts`)).json as { id: string; email: string | null }[]).find(x => x.id === c.json.id)!.email).toBeNull();
   });
 });
+
+describe("Painel: gastos por categoria, saldo e conversão em dívida", () => {
+  it("converte contas que eram empréstimo em dívida ligada ao credor (sem virar gasto)", async () => {
+    const mk = (who: string, v: number, notes: string) => req("POST", `${P}/titles`, { kind: "PAYABLE", nature: "EXPENSE", counterparty: who, category: "OUTROS", amountCents: v, dueDate: "2026-12-30", notes });
+    const a = (await mk("Credor Conv", 20000, "Emprestimo")).json, b = (await mk("credor conv", 30000, "Emprestimo")).json, c = (await mk("Outro Conv", 5000, "Carro")).json;
+    const r = await req("POST", `${P}/titles/convert-debt`, { titleIds: [a.id, b.id, c.id] });
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ converted: 3 });
+    expect(r.json.creditors).toHaveLength(2); // mesmo credor (maiúsculas não importam) fica junto
+    const t = (await req("GET", `${P}/titles/${a.id}`)).json;
+    expect(t).toMatchObject({ nature: "DEBT", category: "DIVIDA" });
+    const ct = ((await req("GET", `${P}/contacts`)).json as { name: string; kind: string; openCents: number }[]).find(x => x.name === "Credor Conv")!;
+    expect(ct).toMatchObject({ kind: "PESSOA", openCents: 50000 });
+    // de novo não converte (já é dívida)
+    expect((await req("POST", `${P}/titles/convert-debt`, { titleIds: [a.id] })).status).toBe(422);
+    // pagar a dívida não aparece em "para onde foi o dinheiro"
+    await req("POST", `${P}/titles/${c.id}/settlements`, { amountCents: 5000, paidOn: "2026-12-05" });
+    const sp = (await req("GET", `${P}/spending?month=2026-12`)).json as { items: { category: string }[] };
+    expect(sp.items.find(i => i.category === "DIVIDA")).toBeUndefined();
+  });
+
+  it("gasto do mês soma pago + contas do mês em aberto, separa fixas e aponta onde cortar", async () => {
+    await req("POST", `${P}/expenses/quick`, { amountCents: 40000, category: "DELIVERY", description: "Lanches", date: "2027-04-03" });
+    await req("POST", `${P}/expenses/quick`, { amountCents: 10000, category: "DELIVERY", description: "Lanche", date: "2027-03-03" });
+    await req("POST", `${P}/titles`, { kind: "PAYABLE", nature: "EXPENSE", counterparty: "Luz", category: "LUZ", amountCents: 25000, dueDate: "2027-04-20" });
+    const sp = (await req("GET", `${P}/spending?month=2027-04`)).json as { totalCents: number; fixedCents: number; variableCents: number; cut: { category: string; aboveAvgCents: number }[]; items: { category: string; fixed: boolean }[] };
+    expect(sp.totalCents).toBeGreaterThanOrEqual(65000);
+    expect(sp.items.find(i => i.category === "LUZ")!.fixed).toBe(true);
+    expect(sp.cut[0]!.category).toBe("DELIVERY");
+    expect(sp.cut[0]!.aboveAvgCents).toBeGreaterThan(0);
+    expect((await req("GET", `${P}/spending?month=abril`)).status).toBe(400);
+  });
+
+  it("saldo previsto soma o dinheiro em contas e a lista de vencimentos não corta itens", async () => {
+    const d = (await req("GET", `${P}/dashboard`)).json as { cashCents: number; receivableOpenCents: number; payableOpenCents: number; projectedBalanceCents: number; nextDue: { dueDate: string }[] };
+    expect(d.projectedBalanceCents).toBe(d.cashCents + d.receivableOpenCents - d.payableOpenCents);
+    const sorted = [...d.nextDue].map(x => x.dueDate).sort();
+    expect(d.nextDue.map(x => x.dueDate)).toEqual(sorted);
+  });
+});

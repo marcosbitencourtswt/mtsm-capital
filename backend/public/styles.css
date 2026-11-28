@@ -372,3 +372,26 @@ label:has(> input[type=file]:focus-visible) .btnlike { outline: 2px solid var(--
 }
 .rc-btn { width: 100%; justify-content: center; height: 44px; background: var(--primary); color: var(--on-primary); border-color: transparent; position: relative; }
 .rc-btn:hover { background: var(--primary-hover); }
+
+/* Botão "+" fixo (lançar de qualquer tela) */
+#fab { position: fixed; right: 20px; bottom: calc(20px + env(safe-area-inset-bottom)); width: 58px; height: 58px; border-radius: 50%;
+  font-size: 30px; line-height: 1; padding: 0; z-index: 30; box-shadow: 0 6px 18px rgba(0,0,0,.35); background: var(--primary); color: var(--on-primary); border: 0; }
+#fab:hover { background: var(--primary-hover); }
+html[data-auth="out"] #fab { display: none; }
+#view { padding-bottom: 96px; }
+/* Painel: para onde foi o dinheiro */
+.split { display: flex; height: 12px; border-radius: 6px; overflow: hidden; margin: 12px 0 6px; background: var(--surface-sunken); }
+.split .fx, .cats .bar .fx { background: var(--ink-muted); opacity: .55; }
+.split .vr, .cats .bar .vr, .sw.vr { background: var(--accent); }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+.sw.fx { background: var(--ink-muted); opacity: .55; }
+.cats { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 10px; }
+.cats .bar { height: 8px; border-radius: 4px; background: var(--surface-sunken); overflow: hidden; margin: 4px 0 2px; }
+.cats .bar span { display: block; height: 100%; border-radius: 4px; }
+.cut { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 8px; }
+.due { list-style: none; padding: 0; margin: 10px 0 0; }
+.due li { display: grid; grid-template-columns: 1fr auto auto auto; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.due li:last-child { border-bottom: 0; }
+@media (max-width: 480px) { .due li { grid-template-columns: 1fr auto; } .due li .muted { display: none; } }
+.conv { display: grid; gap: 8px; max-height: 50vh; overflow: auto; }
+.conv label.inline { align-items: flex-start; gap: 8px; }

@@ -9,7 +9,7 @@ import { titles, newTitle, editTitle, payTitle, showPays, editPay } from "./page
 import { pessoas, newPerson, editPerson } from "./pages/pessoas.js";
 import { extrato } from "./pages/extrato.js";
 import { futuro, runSim } from "./pages/futuro.js";
-import { submitExpense, submitIncome, runJuros } from "./pages/lancar.js";
+import { submitExpense, submitIncome, runJuros, openLaunch, convertDialog } from "./pages/lancar.js";
 import { config, newRec, editRec } from "./pages/config.js";
 import { $, st, loadPeople, view, openDialog, str, dlg, toast, dlgForm, isAdmin, fail, centsOf } from "./core.js";
 import { resetCharts, paintCharts, wireTooltips } from "./charts.js";
@@ -100,6 +100,7 @@ export function renderMe() {
   const conly = !!st.me?.conductOnly;
   document.querySelectorAll<HTMLButtonElement>("#tabs button").forEach(b => { if (b.id !== "tab-admin") b.hidden = conly && b.dataset.tab !== "combinados" && b.dataset.tab !== "pedidos"; });
   moreBtn.hidden = conly;
+  $("#fab").hidden = !st.me || conly;
   if (conly && st.tab !== "pedidos") { st.tab = "combinados"; if (location.hash !== "#combinados") history.replaceState(null, "", "#combinados"); }
   if (!isAdmin() && st.tab === "admin") st.tab = "painel";
   if (!isAdmin() && getEntity() !== "personal") { setEntity("personal"); entSel.value = "personal"; }
@@ -172,6 +173,7 @@ window.addEventListener("hashchange", () => {
 });
 
 /* ===================== Eventos (delegação) ===================== */
+$("#fab").addEventListener("click", () => { openLaunch().catch(fail); });
 view.addEventListener("click", async e => {
   const b = (e.target as HTMLElement).closest<HTMLElement>("button");
   if (!b) return;
@@ -217,6 +219,7 @@ view.addEventListener("click", async e => {
     else if (d.cbweek !== undefined) { const n = Number(d.cbweek); if (n === 0) st.cbDate = today(); else { const x = new Date(`${st.cbDate}T12:00:00`); x.setDate(x.getDate() + n); st.cbDate = x.toLocaleDateString("sv-SE"); } await render(); }
     else if (d.infraction !== undefined) await infractionDialog();
     else if (d.newacc !== undefined) await newAccount();
+    else if (d.convert !== undefined) await convertDialog();
     else if (d.newcontact !== undefined) newContact();
     else if (d.editcontact) await editContact(d.editcontact);
     else if (d.editacc) await editAccount(d.editacc);

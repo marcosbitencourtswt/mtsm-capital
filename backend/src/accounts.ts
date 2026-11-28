@@ -6,7 +6,7 @@
  */
 import type { Db } from "./db.js";
 import { withTx } from "./db.js";
-import { AppError, createRecurrence, quickExpense, type Entity, type RecurrenceInput } from "./service.js";
+import { AppError, createRecurrence, quickExpense, pgToAppError, type Entity, type RecurrenceInput } from "./service.js";
 import type { SessionUser } from "./auth.js";
 import { todaySP, dueDateFor, addMonths } from "./domain/finance.js";
 
@@ -405,4 +405,31 @@ export async function importAccounts(db: Db, e: Entity, u: SessionUser, items: I
     }
   }
   return { dryRun, created: dryRun ? 0 : out.filter(r => r.status === "novo").length, rows: out };
+}
+
+/**
+ * Corrige contas cadastradas como "Conta" (consumo) que na verdade são empréstimos (ex.: dinheiro de um amigo).
+ * Para cada credor (nome da conta): cria/usa o credor e um produto "Empréstimo" e liga as contas a ele como DÍVIDA.
+ * Assim o pagamento deixa de contar como gasto e passa a abater a dívida. Tudo numa transação.
+ */
+export async function convertToDebt(db: Db, e: Entity, u: SessionUser, titleIds: string[]) {
+  return withTx(db, async c => {
+    const rows = (await c.query(`SELECT id, counterparty, person_id FROM title WHERE entity_code = $1 AND id = ANY($2::uuid[]) AND kind = 'PAYABLE'
+        AND nature = 'EXPENSE' AND deleted_at IS NULL AND recurrence_id IS NULL AND card_bill_id IS NULL FOR UPDATE`, [e, titleIds])).rows;
+    if (rows.length !== titleIds.length) throw new AppError(422, "NOT_CONVERTIBLE", "Alguma conta não pode virar dívida (automática, de cartão, já é dívida ou não existe).");
+    const groups = new Map<string, typeof rows>();
+    for (const r of rows) { const k = String(r.counterparty).trim().toLowerCase(); groups.set(k, [...(groups.get(k) ?? []), r]); }
+    const out: { creditor: string; accountId: string; count: number }[] = [];
+    for (const list of groups.values()) {
+      const name = String(list[0].counterparty).trim();
+      await c.query("INSERT INTO institution (entity_code, name, kind) VALUES ($1, $2, 'PESSOA') ON CONFLICT (entity_code, lower(name)) DO NOTHING", [e, name]);
+      const inst = (await c.query("SELECT id FROM institution WHERE entity_code = $1 AND lower(name) = lower($2)", [e, name])).rows[0].id as string;
+      let acc = (await c.query("SELECT id FROM account WHERE entity_code = $1 AND institution_id = $2 AND type = 'LOAN' AND active ORDER BY created_at LIMIT 1", [e, inst])).rows[0]?.id as string | undefined;
+      if (!acc) acc = (await c.query(`INSERT INTO account (entity_code, institution_id, owner_person_id, type, name, created_by)
+        VALUES ($1, $2, $3, 'LOAN', 'Empréstimo', $4) RETURNING id`, [e, inst, list[0].person_id ?? null, u.id])).rows[0].id as string;
+      await c.query("UPDATE title SET nature = 'DEBT', category = 'DIVIDA', account_id = $2 WHERE id = ANY($1::uuid[])", [list.map(r => r.id), acc]);
+      out.push({ creditor: name, accountId: acc!, count: list.length });
+    }
+    return { converted: rows.length, creditors: out };
+  }).catch(err => { throw pgToAppError(err); });
 }
