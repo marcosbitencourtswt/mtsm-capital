@@ -32,7 +32,6 @@ export async function painel() {
   const kpi = (l: string, v: string, sub = "", cls = "", hero = false) =>
     `<div class="card kpi${hero ? " hero" : ""}"><div class="l">${l}</div><div class="v ${cls}">${v}</div>${sub ? `<div class="muted">${sub}</div>` : ""}</div>`;
   const delta = sp && sp.lastMonthTotalCents ? sp.totalCents - sp.lastMonthTotalCents : null;
-  const limit = new Map((bud?.items ?? []).map(i => [i.category, i.limitCents]));
   const maxCat = Math.max(1, ...(sp?.items ?? []).map(i => i.cents));
   const due = d.nextDue.filter(t => t.kind === "PAYABLE"), dueTotal = due.reduce((s, t) => s + t.openCents, 0);
   return `
@@ -56,10 +55,10 @@ export async function painel() {
     <div class="split" title="Fixas × variáveis"><span style="flex:${sp.fixedCents || 0.0001}" class="fx"></span><span style="flex:${sp.variableCents || 0.0001}" class="vr"></span></div>
     <div class="row spread muted" style="font-size:13px"><span><i class="sw fx"></i>Fixas ${money(sp.fixedCents)}</span><span><i class="sw vr"></i>Variáveis (dá para cortar) ${money(sp.variableCents)}</span></div>
     <ul class="cats">${sp.items.filter(i => i.cents > 0).map(i => {
-      const lim = limit.get(i.category), diff = i.avg3Cents ? i.cents - i.avg3Cents : 0;
+      const diff = i.avg3Cents ? i.cents - i.avg3Cents : 0;
       return `<li><div class="row spread"><span>${esc(catLabel(i.category))}${i.fixed ? ` <span class="chip">fixa</span>` : ""}</span><b>${money(i.cents)}</b></div>
         <div class="bar"><span style="width:${Math.round(i.cents * 100 / maxCat)}%" class="${i.fixed ? "fx" : "vr"}"></span></div>
-        <div class="muted" style="font-size:12px">${Math.round(i.cents * 100 / Math.max(1, sp.totalCents))}% do total${i.avg3Cents ? ` · média ${money(i.avg3Cents)}${diff > 0 ? ` <span class="neg">(+${money(diff)})</span>` : ""}` : ""}${lim ? ` · orçado ${money(lim)}${i.cents > lim ? ` <span class="neg">estourou</span>` : ""}` : ""}</div></li>`;
+        <div class="muted" style="font-size:12px">${Math.round(i.cents * 100 / Math.max(1, sp.totalCents))}% do total${i.avg3Cents ? ` · média ${money(i.avg3Cents)}${diff > 0 ? ` <span class="neg">(+${money(diff)})</span>` : ""}` : ""}</div></li>`;
     }).join("")}</ul></div>
   <div class="card"><h3>Onde dá para cortar</h3>${sp.cut.length ? `<ol class="cut">${sp.cut.map(c => `<li><b>${esc(catLabel(c.category))}</b>: ${money(c.cents)} este mês${c.aboveAvgCents > 0
       ? `, <span class="neg">${money(c.aboveAvgCents)} acima da sua média</span>. Voltar à média já economiza isso.` : `. É um dos maiores gastos variáveis: cortar 20% economiza ${money(Math.round(c.cents * 0.2))}.`}</li>`).join("")}</ol>`
