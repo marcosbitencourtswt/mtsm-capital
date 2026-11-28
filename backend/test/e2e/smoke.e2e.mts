@@ -39,7 +39,7 @@ async function page(email: string, width = 390) {
 }
 try {
   const adm = await page(adminEmail, 1280);
-  check(await adm.waitForSelector("#view .kpis", { timeout: 8000 }).then(() => true, () => false), "login e Painel");
+  check(await adm.waitForSelector("#view .month-sum", { timeout: 8000 }).then(() => true, () => false), "login e Painel");
 
   // gasto rápido com conta de origem
   const acc = await adm.evaluate(async () => (await (await fetch("/api/v1/personal/accounts", { method: "POST", headers: { "content-type": "application/json" },
@@ -84,18 +84,19 @@ try {
 
   // credor pessoa + empréstimo com juros calculado sozinho
   await adm.goto(`${U}/#bancos`); await adm.reload(); await adm.waitForSelector("[data-newcontact]");
-  await adm.click("[data-newcontact]"); await adm.fill("#dlg [name=name]", "Credor E2E"); await adm.click("#dlg button[type=submit]");
-  await adm.waitForFunction(() => document.getElementById("view")!.innerText.includes("Credor E2E"));
+  const RUN = Date.now() % 1000000, CRED = `Credor E2E ${RUN}`, EMP = `Empréstimo E2E ${RUN}`;
+  await adm.click("[data-newcontact]"); await adm.fill("#dlg [name=name]", CRED); await adm.click("#dlg button[type=submit]");
+  await adm.waitForFunction((n: string) => document.getElementById("view")!.innerText.includes(n), CRED);
   await adm.click("[data-newacc]"); await adm.selectOption("#dlg [name=type]", "LOAN");
-  await adm.fill("#dlg [name=inst]", "Credor E2E"); await adm.fill("#dlg [name=name]", "Empréstimo E2E");
+  await adm.fill("#dlg [name=inst]", CRED); await adm.fill("#dlg [name=name]", EMP);
   await adm.fill("#dlg [name=inst_v]", "100,00"); await adm.fill("#dlg [name=rem]", "12"); await adm.fill("#dlg [name=tot]", "12");
   await adm.fill("#dlg [name=first]", "2030-03-10"); await adm.fill("#dlg [name=recv]", "1.000,00");
   const hint = await adm.textContent("#dlg [data-ratehint]");
   check(!!hint && hint.includes("2,92% ao mês"), "empréstimo: juros calculado ao digitar");
   await adm.click("#dlg button[type=submit]"); await adm.waitForTimeout(700);
-  const loan = await adm.evaluate(async () => (await (await fetch("/api/v1/personal/accounts")).json()).find((a: { name: string }) => a.name === "Empréstimo E2E"));
-  check(loan?.monthlyRateBp === 292 && /Calculado/.test(loan?.rateSource ?? "") && loan?.institution === "Credor E2E", "empréstimo salvo com a taxa calculada e o credor");
-  const cr = await adm.evaluate(async () => (await (await fetch("/api/v1/personal/contacts")).json()).find((c: { name: string }) => c.name === "Credor E2E"));
+  const loan = await adm.evaluate(async (n: string) => (await (await fetch("/api/v1/personal/accounts")).json()).find((a: { name: string }) => a.name === n), EMP);
+  check(loan?.monthlyRateBp === 292 && /Calculado/.test(loan?.rateSource ?? "") && loan?.institution === CRED, "empréstimo salvo com a taxa calculada e o credor");
+  const cr = await adm.evaluate(async (n: string) => (await (await fetch("/api/v1/personal/contacts")).json()).find((c: { name: string }) => c.name === n), CRED);
   check(cr?.openCents === 120000 && cr?.kind === "PESSOA" && cr?.nextDue === "2030-03-10", "credor mostra quanto falta e a próxima parcela");
   await adm.reload(); await adm.waitForSelector("[data-newcontact]");
   check(/faltam \d+ dias/.test(await adm.innerText("#view")), "mostra quantos dias faltam");

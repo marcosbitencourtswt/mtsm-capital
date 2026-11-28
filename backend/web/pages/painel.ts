@@ -13,7 +13,7 @@ export interface Dashboard {
   payableOpenCents: number; receivableOpenCents: number; projectedBalanceCents: number; debtOpenCents: number; debtInterestCents: number;
   overdue: Title[]; missingValue: Title[]; nextDue: Title[];
   debtPriority: { id: string; counterparty: string; rateBp: number; openCents: number; dueDate: string | null }[];
-  thisMonth: { incomeCents: number; expenseCents: number; resultCents: number; cashBalanceCents: number } | null;
+  thisMonth: { incomeCents: number; expenseCents: number; resultCents: number; cashBalanceCents: number; interestPaidCents: number; amortizationCents: number } | null;
   cashCents: number; hasCashAccounts: boolean; cashPending: number; payableMonthCents: number; debtTotalCents: number;
 }
 export interface Spending { month: string; totalCents: number; fixedCents: number; variableCents: number; lastMonthTotalCents: number;
@@ -29,10 +29,11 @@ export async function painel() {
   const waitingReq = personal && isGuardian() ? (await api<PReq[]>("/requests").catch(() => [] as PReq[])).filter(r => r.status === "PENDING" && r.requestedBy !== st.me?.id) : [];
   // Contas de consumo sem dono fixo na categoria "Outros": muitas vezes são empréstimos cadastrados como conta.
   const suspects = pays.filter(t => t.nature === "EXPENSE" && t.category === "OUTROS" && !t.recurrenceId);
-  const kpi = (l: string, v: string, sub = "", cls = "", hero = false) =>
-    `<div class="card kpi${hero ? " hero" : ""}"><div class="l">${l}</div><div class="v ${cls}">${v}</div>${sub ? `<div class="muted">${sub}</div>` : ""}</div>`;
   const delta = sp && sp.lastMonthTotalCents ? sp.totalCents - sp.lastMonthTotalCents : null;
   const maxCat = Math.max(1, ...(sp?.items ?? []).map(i => i.cents));
+  const m = d.thisMonth, inCents = m?.incomeCents ?? 0;
+  const debtPaid = (m?.amortizationCents ?? 0) + (m?.interestPaidCents ?? 0);
+  const result = inCents - (sp?.totalCents ?? 0) - debtPaid;
   const due = d.nextDue.filter(t => t.kind === "PAYABLE"), dueTotal = due.reduce((s, t) => s + t.openCents, 0);
   return `
   ${d.overdue.length ? `<div class="alert danger"><b>${d.overdue.length} conta(s) vencida(s):</b> ${d.overdue.slice(0, 4).map(t => `${esc(t.counterparty)} ${money(t.openCents)}`).join(" · ")}${d.overdue.length > 4 ? " …" : ""}
@@ -43,13 +44,17 @@ export async function painel() {
   ${waitingReq.length ? `<div class="alert"><b>${waitingReq.length} pedido(s) de compra aguardando você.</b> <button class="sm" data-goto="pedidos">Decidir</button></div>` : ""}
   ${pendingCard(st.pendingCache)}
   ${!personal && isRoot() ? await pjCards() : ""}
-  <div class="grid kpis">
-    ${kpi(`Gasto em ${monthLabel(sp?.month ?? today().slice(0, 7)).toLowerCase()}`, money(sp?.totalCents ?? 0),
-      delta == null ? "inclui contas do mês ainda não pagas" : `${delta > 0 ? "▲" : "▼"} ${money(Math.abs(delta))} vs mês passado`, "", true)}
-    ${d.hasCashAccounts ? kpi("Em contas", money(d.cashCents), `depois de pagar tudo: <b class="${d.projectedBalanceCents < 0 ? "neg" : ""}">${money(d.projectedBalanceCents)}</b>${d.cashPending ? `<br><button class="ghost sm" data-goto="bancos">${d.cashPending} conta(s) sem saldo</button>` : ""}`, d.cashCents < 0 ? "neg" : "")
-      : kpi("Em contas", "—", `<button class="ghost sm" data-goto="bancos">${d.cashPending ? `Informar saldo de ${d.cashPending} conta(s)` : "Cadastrar saldo dos bancos"}</button>`)}
-    ${kpi("A pagar até o fim do mês", money(d.payableMonthCents), "inclui as atrasadas")}
-    ${kpi("Dívidas", money(d.debtTotalCents), "empréstimos + faturas em aberto", d.debtTotalCents ? "neg" : "")}
+  <div class="card month-sum"><div class="row spread"><h3 style="margin:0">${monthLabel(sp?.month ?? today().slice(0, 7))} em números</h3>
+      ${d.hasCashAccounts ? `<span class="muted">em contas: <b>${money(d.cashCents)}</b>${d.cashPending ? ` · <button class="ghost sm" data-goto="bancos">${d.cashPending} sem saldo</button>` : ""}</span>`
+        : `<button class="ghost sm" data-goto="bancos">${d.cashPending ? `Informar saldo de ${d.cashPending} conta(s)` : "Cadastrar saldo dos bancos"}</button>`}</div>
+    <div class="ms-grid">
+      <div><div class="l">Entrou</div><div class="v pos">${money(inCents)}</div></div>
+      <div><div class="l">Gastos</div><div class="v">${money(sp?.totalCents ?? 0)}</div><div class="muted">fixas ${money(sp?.fixedCents ?? 0)} · dia a dia ${money(sp?.variableCents ?? 0)}</div></div>
+      <div><div class="l">Pagou de dívidas</div><div class="v">${money(debtPaid)}</div><div class="muted">${money(m?.interestPaidCents ?? 0)} foram juros</div></div>
+      <div><div class="l">${result < 0 ? "Faltou" : "Sobrou"}</div><div class="v ${result < 0 ? "neg" : "pos"}">${money(Math.abs(result))}</div><div class="muted">entrou − gastos − dívidas</div></div>
+      <div><div class="l">Devo</div><div class="v ${d.debtTotalCents ? "neg" : ""}">${money(d.debtTotalCents)}</div><div class="muted">a pagar até o fim do mês ${money(d.payableMonthCents)}</div></div>
+    </div>
+    ${delta != null ? `<p class="muted" style="margin:8px 0 0">Gastos ${delta > 0 ? "▲" : "▼"} ${money(Math.abs(delta))} em relação ao mês passado. Os gastos incluem as contas do mês ainda não pagas.</p>` : `<p class="muted" style="margin:8px 0 0">Os gastos incluem as contas do mês ainda não pagas.</p>`}
   </div>
   ${sp && sp.items.length ? `<div class="card"><div class="row spread"><h3 style="margin:0">Para onde foi o dinheiro</h3><button class="ghost sm" data-goto="indicadores">Mais detalhes</button></div>
     <div class="split" title="Fixas × variáveis"><span style="flex:${sp.fixedCents || 0.0001}" class="fx"></span><span style="flex:${sp.variableCents || 0.0001}" class="vr"></span></div>
