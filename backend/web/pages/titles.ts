@@ -28,7 +28,7 @@ export function titleItem(t: Title) {
   return `<div class="item">
     <div class="head"><span class="who">${esc(t.counterparty)}</span><span class="amt">${money(t.openCents)}</span></div>
     <div class="meta">
-      <span class="chip ${t.status}">${STATUS[t.status]}</span><span class="chip">${NATURE[t.nature]}</span><span class="chip">${esc(catLabel(t.category))}</span>
+      <span class="chip ${t.status}">${STATUS[t.status]}</span><span class="chip">${NATURE[t.nature]}</span>${catLabel(t.category) !== NATURE[t.nature] ? `<span class="chip">${esc(catLabel(t.category))}</span>` : ""}
       ${t.personName ? `<span class="chip person">👤 ${esc(t.personName)}</span>` : ""}
       <span class="muted">vence ${br(t.dueDate)}</span>
       ${t.status !== "SETTLED" ? ((d) => (d ? `<span class="chip ${d.cls}">⏳ ${d.txt}</span>` : ""))(daysLeft(t.dueDate)) : ""}

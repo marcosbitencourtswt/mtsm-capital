@@ -1337,3 +1337,17 @@ describe("Cadastro a completar (banco, cartão e empréstimo sem valores ainda)"
     expect(l).toMatchObject({ pending: false, openCount: 3, monthlyRateBp: 292 });
   });
 });
+
+describe("Converter empréstimo já pago", () => {
+  it("conta paga como 'Outros' vira dívida e sai dos gastos do mês", async () => {
+    const t = (await req("POST", `${P}/titles`, { kind: "PAYABLE", nature: "EXPENSE", counterparty: "Credor Pago", category: "OUTROS", amountCents: 345000, dueDate: "2027-06-30", notes: "Emprestimo" })).json;
+    await req("POST", `${P}/titles/${t.id}/settlements`, { amountCents: 345000, paidOn: "2027-06-29" });
+    const before = (await req("GET", `${P}/spending?month=2027-06`)).json as { items: { category: string; cents: number }[] };
+    expect(before.items.find(i => i.category === "OUTROS")!.cents).toBeGreaterThanOrEqual(345000);
+    expect((await req("POST", `${P}/titles/convert-debt`, { titleIds: [t.id] })).status).toBe(200);
+    const after = (await req("GET", `${P}/spending?month=2027-06`)).json as { items: { category: string; cents: number }[] };
+    expect((after.items.find(i => i.category === "OUTROS")?.cents ?? 0)).toBe((before.items.find(i => i.category === "OUTROS")!.cents) - 345000);
+    const st = (await req("GET", `${P}/statement?from=2027-06&to=2027-06`)).json as { months: { amortizationCents: number }[] };
+    expect(st.months[0]!.amortizationCents).toBeGreaterThanOrEqual(345000);
+  });
+});

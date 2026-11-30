@@ -114,13 +114,15 @@ dlgForm.addEventListener("click", e => {
 
 /* ===================== Converter contas em dívida ===================== */
 export async function convertDialog() {
-  const list = (await api<Title[]>("/titles?kind=PAYABLE&status=open")).filter(t => t.nature === "EXPENSE" && !t.recurrenceId);
+  const since = new Date(Date.now() - 120 * 86400000).toISOString().slice(0, 10);
+  const list = (await api<Title[]>("/titles?kind=PAYABLE&status=all")).filter(t => t.nature === "EXPENSE" && !t.recurrenceId && !t.cardBillId
+    && (t.status !== "SETTLED" || (t.dueDate ?? "") >= since));
   if (!list.length) { toast("Nenhuma conta para revisar."); return; }
   const looksLoan = (t: Title) => /empr[eé]st|d[ií]vida|devo|acordo/i.test(`${t.notes ?? ""} ${t.counterparty}`);
   openDialog("Quais destas são empréstimos?", `<p class="muted full">Marque as que são dinheiro emprestado (de pessoa, banco ou loja). Elas viram <b>dívida</b> ligada ao credor
       (com o nome da conta), saem do "gasto" e passam a abater a dívida quando pagas. Contas de consumo (luz, mercado...) não marque.</p>
     <div class="full conv">${list.map(t => `<label class="inline"><input type="checkbox" name="t" value="${t.id}" ${t.category === "OUTROS" && looksLoan(t) ? "checked" : ""}>
-      <span><b>${esc(t.counterparty)}</b> ${money(t.openCents)} · vence ${t.dueDate ? t.dueDate.split("-").reverse().join("/") : "sem data"}${t.notes ? ` · <span class="muted">${esc(t.notes)}</span>` : ""}</span></label>`).join("")}</div>`,
+      <span><b>${esc(t.counterparty)}</b> ${t.status === "SETTLED" ? `${money(t.amountCents)} <span class="chip SETTLED">paga</span>` : money(t.openCents)} · vence ${t.dueDate ? t.dueDate.split("-").reverse().join("/") : "sem data"}${t.notes ? ` · <span class="muted">${esc(t.notes)}</span>` : ""}</span></label>`).join("")}</div>`,
     "Converter marcadas", async f => {
       const ids = f.getAll("t").map(String);
       if (!ids.length) throw new ApiError(400, "INVALID", "Marque ao menos uma.");

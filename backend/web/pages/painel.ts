@@ -22,13 +22,15 @@ export interface Spending { month: string; totalCents: number; fixedCents: numbe
 export async function painel() {
   const personal = getEntity() === "personal";
   const [d, sp, pays, bud] = await Promise.all([api<Dashboard>("/dashboard"), api<Spending>("/spending").catch(() => null),
-    api<Title[]>("/titles?kind=PAYABLE&status=open").catch(() => [] as Title[]), api<Budget>("/budget").catch(() => null)]);
+    api<Title[]>("/titles?kind=PAYABLE&status=all").catch(() => [] as Title[]), api<Budget>("/budget").catch(() => null)]);
   st.budgetCache = bud;
   const ds = personal ? await api<DebtSummary>("/debts/summary").catch(() => null) : null;
   st.pendingCache = personal && isGuardian() ? await api<Pending[]>("/conduct/pending").catch(() => []) : [];
   const waitingReq = personal && isGuardian() ? (await api<PReq[]>("/requests").catch(() => [] as PReq[])).filter(r => r.status === "PENDING" && r.requestedBy !== st.me?.id) : [];
   // Contas de consumo sem dono fixo na categoria "Outros": muitas vezes são empréstimos cadastrados como conta.
-  const suspects = pays.filter(t => t.nature === "EXPENSE" && t.category === "OUTROS" && !t.recurrenceId);
+  // Contas em "Outros" (abertas ou pagas há pouco) que podem ser empréstimos cadastrados como conta.
+  const since = new Date(Date.now() - 120 * 86400000).toISOString().slice(0, 10);
+  const suspects = pays.filter(t => t.nature === "EXPENSE" && t.category === "OUTROS" && !t.recurrenceId && !t.cardBillId && (t.status !== "SETTLED" || (t.dueDate ?? "") >= since));
   const delta = sp && sp.lastMonthTotalCents ? sp.totalCents - sp.lastMonthTotalCents : null;
   const maxCat = Math.max(1, ...(sp?.items ?? []).map(i => i.cents));
   const m = d.thisMonth, inCents = m?.incomeCents ?? 0;
@@ -39,7 +41,7 @@ export async function painel() {
   ${d.overdue.length ? `<div class="alert danger"><b>${d.overdue.length} conta(s) vencida(s):</b> ${d.overdue.slice(0, 4).map(t => `${esc(t.counterparty)} ${money(t.openCents)}`).join(" · ")}${d.overdue.length > 4 ? " …" : ""}
     <button class="sm" data-goto="pagar">Ver</button></div>` : ""}
   ${d.missingValue.length ? `<div class="alert"><b>Sem valor:</b> ${d.missingValue.map(t => `<button class="ghost sm" data-edit="${t.id}">${esc(t.counterparty)}</button>`).join(" ")} <span class="muted">toque para informar</span></div>` : ""}
-  ${personal && suspects.length ? `<div class="alert"><b>${suspects.length} conta(s) em "Outros" podem ser empréstimos</b> (ex.: dinheiro de uma pessoa). Se forem, converta: o pagamento deixa de contar como gasto e passa a abater a dívida.
+  ${personal && suspects.length ? `<div class="alert"><b>${suspects.length} conta(s) em "Outros" podem ser empréstimos</b> (ex.: dinheiro de uma pessoa), inclusive as já pagas. Se forem, converta: o que você pagou deixa de contar como gasto e passa a abater a dívida.
     <button class="sm" data-convert>Revisar</button></div>` : ""}
   ${waitingReq.length ? `<div class="alert"><b>${waitingReq.length} pedido(s) de compra aguardando você.</b> <button class="sm" data-goto="pedidos">Decidir</button></div>` : ""}
   ${pendingCard(st.pendingCache)}
@@ -51,7 +53,8 @@ export async function painel() {
       <div><div class="l">Entrou</div><div class="v pos">${money(inCents)}</div></div>
       <div><div class="l">Gastos</div><div class="v">${money(sp?.totalCents ?? 0)}</div><div class="muted">fixas ${money(sp?.fixedCents ?? 0)} · dia a dia ${money(sp?.variableCents ?? 0)}</div></div>
       <div><div class="l">Pagou de dívidas</div><div class="v">${money(debtPaid)}</div><div class="muted">${money(m?.interestPaidCents ?? 0)} foram juros</div></div>
-      <div><div class="l">${result < 0 ? "Faltou" : "Sobrou"}</div><div class="v ${result < 0 ? "neg" : "pos"}">${money(Math.abs(result))}</div><div class="muted">entrou − gastos − dívidas</div></div>
+      ${inCents ? `<div><div class="l">${result < 0 ? "Faltou" : "Sobrou"}</div><div class="v ${result < 0 ? "neg" : "pos"}">${money(Math.abs(result))}</div><div class="muted">entrou − gastos − dívidas</div></div>`
+        : `<div><div class="l">Sobrou / faltou</div><div class="v muted">—</div><div class="muted">lance o que entrou no mês (botão + → Receita)</div></div>`}
       <div><div class="l">Devo</div><div class="v ${d.debtTotalCents ? "neg" : ""}">${money(d.debtTotalCents)}</div><div class="muted">a pagar até o fim do mês ${money(d.payableMonthCents)}</div></div>
     </div>
     ${delta != null ? `<p class="muted" style="margin:8px 0 0">Gastos ${delta > 0 ? "▲" : "▼"} ${money(Math.abs(delta))} em relação ao mês passado. Os gastos incluem as contas do mês ainda não pagas.</p>` : `<p class="muted" style="margin:8px 0 0">Os gastos incluem as contas do mês ainda não pagas.</p>`}
