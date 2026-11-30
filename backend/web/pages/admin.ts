@@ -97,6 +97,7 @@ export async function adminPage() {
   return `<div class="alert ${stData.ok ? "ok" : "danger"}"><b>${stData.ok ? "Sistema funcionando" : "Problema no sistema"}</b> · banco PostgreSQL ${esc(stData.database.version)} · ${esc(stData.database.size)} · resposta ${stData.dbLatencyMs} ms
       ${stData.runtime.vercel ? `· Vercel ${esc(stData.runtime.region ?? "")}${stData.runtime.commit ? ` · versão ${esc(stData.runtime.commit)}` : ""}` : "· servidor local"}</div>
     <div class="grid">${kpi("Usuários ativos", c.users ?? 0)}${kpi("Pessoas da casa", c.people ?? 0)}${kpi("Sessões abertas", c.sessions ?? 0)}${kpi("Lançamentos 30 dias", c.settlements30d ?? 0)}</div>
+    <div class="row" style="margin:12px 0"><button class="ghost" data-goto="pessoas">Pessoas da casa</button></div>
     ${await usersSection()}
     <h2 style="margin-top:24px">Sessões abertas</h2>
     <p class="muted">Aparelhos com login ativo. Encerre se um celular for perdido ou emprestado.</p>

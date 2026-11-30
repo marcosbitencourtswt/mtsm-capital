@@ -1,7 +1,8 @@
 /** Painel: para onde vai o dinheiro, o que vence e as dívidas. Lançar fica no botão "+" (lancar.ts). */
 import { type Title, getEntity, api } from "../api.js";
 import { type Pending, pendingCard } from "./combinados.js";
-import { type DebtSummary, debtBoard } from "./bancos.js";
+import { type Acc } from "./bancos.js";
+import { bankBadge } from "../banks.js";
 import { st, isGuardian, isRoot, catLabel } from "../core.js";
 import { type Budget } from "./orcamento.js";
 import { type PReq } from "./pedidos.js";
@@ -21,10 +22,9 @@ export interface Spending { month: string; totalCents: number; fixedCents: numbe
   cut: { category: string; cents: number; avg3Cents: number; aboveAvgCents: number }[]; }
 export async function painel() {
   const personal = getEntity() === "personal";
-  const [d, sp, pays, bud] = await Promise.all([api<Dashboard>("/dashboard"), api<Spending>("/spending").catch(() => null),
-    api<Title[]>("/titles?kind=PAYABLE&status=all").catch(() => [] as Title[]), api<Budget>("/budget").catch(() => null)]);
+  const [d, sp, pays, bud, accs] = await Promise.all([api<Dashboard>("/dashboard"), api<Spending>("/spending").catch(() => null),
+    api<Title[]>("/titles?kind=PAYABLE&status=all").catch(() => [] as Title[]), api<Budget>("/budget").catch(() => null), api<Acc[]>("/accounts").catch(() => [] as Acc[])]);
   st.budgetCache = bud;
-  const ds = personal ? await api<DebtSummary>("/debts/summary").catch(() => null) : null;
   st.pendingCache = personal && isGuardian() ? await api<Pending[]>("/conduct/pending").catch(() => []) : [];
   const waitingReq = personal && isGuardian() ? (await api<PReq[]>("/requests").catch(() => [] as PReq[])).filter(r => r.status === "PENDING" && r.requestedBy !== st.me?.id) : [];
   // Contas de consumo sem dono fixo na categoria "Outros": muitas vezes são empréstimos cadastrados como conta.
@@ -33,6 +33,13 @@ export async function painel() {
   const suspects = pays.filter(t => t.nature === "EXPENSE" && t.category === "OUTROS" && !t.recurrenceId && !t.cardBillId && (t.status !== "SETTLED" || (t.dueDate ?? "") >= since));
   const delta = sp && sp.lastMonthTotalCents ? sp.totalCents - sp.lastMonthTotalCents : null;
   const maxCat = Math.max(1, ...(sp?.items ?? []).map(i => i.cents));
+  const live = accs.filter(a => a.active);
+  const cash = live.filter(a => a.type === "CHECKING" || a.type === "CASH"), inv = live.filter(a => a.type === "SAVINGS" || a.type === "INVESTMENT");
+  const cards = live.filter(a => a.type === "CARD"), loans = live.filter(a => a.type === "LOAN");
+  const sumBal = (l: Acc[]) => l.filter(a => !a.pending).reduce((t, a) => t + (a.balanceCents ?? 0), 0);
+  const tile = (go: string, label: string, value: string, sub: string, list: Acc[], cls = "") => `<button class="tile" data-goto="${go}">
+    <span class="t-l">${label}</span><span class="t-v ${cls}">${value}</span><span class="t-s">${sub}</span>
+    <span class="t-b">${list.slice(0, 5).map(a => bankBadge(a.institution ?? a.name, 22)).join("")}</span></button>`;
   const m = d.thisMonth, inCents = m?.incomeCents ?? 0;
   const debtPaid = (m?.amortizationCents ?? 0) + (m?.interestPaidCents ?? 0);
   const result = inCents - (sp?.totalCents ?? 0) - debtPaid;
@@ -46,9 +53,14 @@ export async function painel() {
   ${waitingReq.length ? `<div class="alert"><b>${waitingReq.length} pedido(s) de compra aguardando você.</b> <button class="sm" data-goto="pedidos">Decidir</button></div>` : ""}
   ${pendingCard(st.pendingCache)}
   ${!personal && isRoot() ? await pjCards() : ""}
+  <div class="tiles">
+    ${tile("bancos", "Contas", cash.some(a => !a.pending) ? money(sumBal(cash)) : "—", cash.length ? `${cash.length} conta(s)${cash.some(a => a.pending) ? ` · ${cash.filter(a => a.pending).length} sem saldo` : ""}` : "cadastre seus bancos", cash)}
+    ${tile("bancos", "Cartões", money(cards.reduce((t, a) => t + a.openCents, 0)), cards.length ? `disponível ${money(cards.reduce((t, a) => t + Math.max(0, a.availableLimitCents ?? 0), 0))}` : "nenhum cartão", cards, "neg")}
+    ${tile("bancos", "Investimentos", money(sumBal(inv)), inv.length ? `${inv.length} aplicação(ões)` : "nenhum ainda", inv)}
+    ${tile("dividas", "Dívidas", money(d.debtOpenCents), `${loans.filter(a => a.openCount > 0).length} credor(es) em aberto`, loans, d.debtOpenCents ? "neg" : "")}
+  </div>
   <div class="card month-sum"><div class="row spread"><h3 style="margin:0">${monthLabel(sp?.month ?? today().slice(0, 7))} em números</h3>
-      ${d.hasCashAccounts ? `<span class="muted">em contas: <b>${money(d.cashCents)}</b>${d.cashPending ? ` · <button class="ghost sm" data-goto="bancos">${d.cashPending} sem saldo</button>` : ""}</span>`
-        : `<button class="ghost sm" data-goto="bancos">${d.cashPending ? `Informar saldo de ${d.cashPending} conta(s)` : "Cadastrar saldo dos bancos"}</button>`}</div>
+</div>
     <div class="ms-grid">
       <div><div class="l">Entrou</div><div class="v pos">${money(inCents)}</div></div>
       <div><div class="l">Gastos</div><div class="v">${money(sp?.totalCents ?? 0)}</div><div class="muted">fixas ${money(sp?.fixedCents ?? 0)} · dia a dia ${money(sp?.variableCents ?? 0)}</div></div>
@@ -75,5 +87,5 @@ export async function painel() {
   <div class="card"><div class="row spread"><h3 style="margin:0">Próximos 30 dias</h3><span class="muted">${due.length} conta(s) · <b>${money(dueTotal)}</b></span></div>
     ${due.length ? `<ul class="due">${due.map(t => { const dl = daysLeft(t.dueDate); return `<li><span>${esc(t.counterparty)}${t.nature === "DEBT" ? ` <span class="chip">dívida</span>` : ""}</span>
       <span class="muted">${br(t.dueDate)}</span>${dl ? `<span class="chip ${dl.cls}">${dl.txt}</span>` : ""}<b>${money(t.openCents)}</b></li>`; }).join("")}</ul>` : `<p class="muted">Nada vence nos próximos 30 dias.</p>`}</div>
-  ${ds ? debtBoard(ds) : ""}`;
+`;
 }

@@ -3,9 +3,9 @@ import { esc, money, br, moneyInput, today, daysLeft } from "../fmt.js";
 import { rateOf as implicitRate } from "../juros.js";
 import { bankBadge } from "../banks.js";
 import { st, isAdmin, dlgForm, str, openDialog, centsOf, toast } from "../core.js";
-import { api, ApiError } from "../api.js";
+import { api, ApiError, type Title } from "../api.js";
 
-/* ===================== Bancos e dívidas ===================== */
+/* ===================== Tipos e utilitários de bancos/dívidas ===================== */
 export type AccType = "CHECKING" | "SAVINGS" | "INVESTMENT" | "CARD" | "LOAN" | "CASH";
 export interface Acc { id: string; type: AccType; name: string; institution: string | null; ownerPersonId: string | null; ownerName: string; active: boolean; notes: string | null;
   monthlyRateBp: number | null; rateSource: string | null; creditLimitCents: number | null; closingDay: number | null; dueDay: number | null;
@@ -52,69 +52,112 @@ export function debtBoard(d: DebtSummary) {
   return `<div class="debts">${d.owners.map(r => box(r)).join("")}${box(d.total, true)}</div>`;
 }
 
+/* ===================== Bancos: contas, cartões e investimentos ===================== */
+const accName = (a: Acc) => esc(a.institution ? `${a.institution} · ${a.name}` : a.name);
+const pendingBtn = (a: Acc) => a.pending ? (a.type === "LOAN" ? `<button class="sm" data-installments="${a.id}">Informar parcelas</button>`
+  : `<button class="sm" data-editacc="${a.id}">${a.type === "CARD" ? "Informar limite e fatura" : "Informar saldo de hoje"}</button>`) : "";
+/** Melhor dia de compra: o dia seguinte ao fechamento (a compra cai na fatura mais longe). */
+const bestDay = (closing: number | null) => (closing ? (closing % 31) + 1 : null);
+
 export async function bancosPage() {
-  const q = `?strategy=${st.bkStrategy}${st.bkOwner ? `&person=${st.bkOwner}` : ""}`;
-  const [accs, ov, po, ds, trs, cts] = await Promise.all([api<Acc[]>("/accounts"), api<{ people: OwnerRow[] }>("/overview"), api<Payoff>(`/payoff-order${q}`), api<DebtSummary>("/debts/summary"),
-    api<Transfer[]>("/transfers?limit=20").catch(() => [] as Transfer[]), api<Contact[]>("/contacts").catch(() => [] as Contact[])]);
+  const [accs, trs] = await Promise.all([api<Acc[]>("/accounts"), api<Transfer[]>("/transfers?limit=20").catch(() => [] as Transfer[])]);
   st.trCache = trs;
-  const owners = [{ id: "", name: "Todos" }, ...st.people.filter(p => p.active).map(p => ({ id: p.id, name: p.name })), { id: "none", name: "Dos dois / casa" }];
-  const shown = accs.filter(a => a.active && (st.bkOwner === "" || (st.bkOwner === "none" ? !a.ownerPersonId : a.ownerPersonId === st.bkOwner)));
-  const card = (o: OwnerRow) => `<div class="card">
-    <div class="row spread"><h3 style="margin:0">${esc(o.name)}</h3>${o.overdueCount ? `<span class="chip OVERDUE">${o.overdueCount} atrasada(s) · até ${o.maxDaysOverdue} dias</span>` : `<span class="chip SETTLED">nada atrasado</span>`}</div>
-    <div class="grid" style="margin:12px 0 0;grid-template-columns:repeat(auto-fit,minmax(130px,1fr))">
-      <div class="kpi"><div class="l">Em conta</div><div class="v" style="font-size:18px">${money(o.cashCents)}</div></div>
-      <div class="kpi"><div class="l">Guardado</div><div class="v" style="font-size:18px">${money(o.savedCents)}</div></div>
-      <div class="kpi"><div class="l">Dívidas</div><div class="v neg" style="font-size:18px">${money(o.debtCents)}</div></div>
-      <div class="kpi"><div class="l">Atrasado</div><div class="v ${o.overdueCents ? "neg" : ""}" style="font-size:18px">${money(o.overdueCents)}</div></div>
-      <div class="kpi"><div class="l">Cartões abertos</div><div class="v" style="font-size:18px">${money(o.cardsOpenCents)}</div><div class="muted">limite livre ${money(o.cardsLimitFreeCents)}</div></div>
-      <div class="kpi"><div class="l">Patrimônio</div><div class="v ${o.netWorthCents < 0 ? "neg" : "pos"}" style="font-size:18px">${money(o.netWorthCents)}</div></div>
-    </div></div>`;
-  const item = (a: Acc) => `<div class="item${a.pending ? " pending" : ""}">
-    <div class="head"><span class="who bank-row">${bankBadge(a.institution ?? a.name)}<span>${esc(a.institution ? `${a.institution} · ${a.name}` : a.name)}</span></span>
-      <span class="amt">${a.pending ? `<span class="muted">${a.type === "LOAN" ? "parcelas a informar" : a.type === "CARD" ? "limite a informar" : "saldo a informar"}</span>`
-        : isCashAcc(a.type) ? money(a.balanceCents ?? 0) : money(a.openCents)}</span></div>
-    <div class="meta"><span class="chip">${ACC_TYPE[a.type]}</span><span class="chip person">👤 ${esc(a.ownerName)}</span>${a.pending ? `<span class="chip NO_VALUE">a completar</span>` : ""}
-      ${a.overdueCount ? `<span class="chip OVERDUE">${a.overdueCount} atrasada(s) · ${a.maxDaysOverdue} dias · ${money(a.overdueCents)}</span>` : ""}
-      ${a.type === "CARD" || a.type === "LOAN" ? `<span class="chip ${a.monthlyRateBp == null ? "NO_VALUE" : ""}">${rateTxt(a.monthlyRateBp)}</span>` : ""}
-      ${a.negativado ? `<span class="chip OVERDUE">nome negativado</span>` : ""}
-      ${(a.type === "LOAN" || a.type === "CARD") && a.nextDueDate && !a.overdueCount ? dChip(a.nextDueDate) : ""}</div>
-    <div class="muted" style="margin-top:4px">${a.type === "CARD" ? `Limite ${a.creditLimitCents != null ? money(a.creditLimitCents) : "não informado"}${a.availableLimitCents != null ? ` · livre ${money(a.availableLimitCents)}` : ""}${a.closingDay ? ` · fecha dia ${a.closingDay}` : ""}${a.dueDay ? ` · vence dia ${a.dueDay}` : ""} · em aberto ${money(a.openCents)}`
-      : a.type === "LOAN" ? `${a.openCount} parcela(s) em aberto · ${money(a.openCents)}${a.nextDueDate ? ` · próxima ${money(a.nextDueCents ?? 0)} em ${br(a.nextDueDate)}` : ""}`
-      : `Saldo informado ${money(a.openingBalanceCents)} em ${br(a.openingDate)}`}${a.notes ? ` · ${esc(a.notes)}` : ""}</div>
-    <div class="actions">${a.pending ? (a.type === "LOAN" ? `<button class="sm" data-installments="${a.id}">Informar parcelas</button>`
-        : `<button class="sm" data-editacc="${a.id}">${a.type === "CARD" ? "Informar limite e fatura" : "Informar saldo de hoje"}</button>`) : ""}
-      <button class="ghost sm" data-editacc="${a.id}">Editar</button>
-      ${a.type === "CARD" ? `<button class="ghost sm" data-bill="${a.id}">Nova fatura</button>` : ""}
+  const live = accs.filter(a => a.active);
+  const cash = live.filter(a => a.type === "CHECKING" || a.type === "CASH");
+  const inv = live.filter(a => a.type === "SAVINGS" || a.type === "INVESTMENT");
+  const cards = live.filter(a => a.type === "CARD");
+  const sum = (l: Acc[]) => l.filter(a => !a.pending).reduce((t, a) => t + (a.balanceCents ?? 0), 0);
+  const actions = (a: Acc) => `<div class="actions">${pendingBtn(a)}<button class="ghost sm" data-editacc="${a.id}">Editar</button>
       ${isCashAcc(a.type) ? `<button class="ghost sm" data-transfer="${a.id}">Transferir</button>` : ""}
-      ${isCashAcc(a.type) || a.type === "CARD" ? `<label class="btnlike sm-like"><input type="file" accept=".ofx,.OFX,application/x-ofx,text/plain" data-ofx="${a.id}" style="position:absolute;width:1px;height:1px;opacity:0">Importar extrato</label>` : ""}
-      ${a.openCount ? `<button class="ghost sm" data-goto="pagar">Ver contas</button>` : ""}</div></div>`;
-  return `<div class="row spread"><h2>Bancos e dívidas</h2><button data-newacc>+ Adicionar</button></div>
-  <p class="muted">Cada banco pode ter só saldo, só dívida, conta e cartão… Cadastre produto por produto, com o dono. Informe o saldo de hoje; o sistema calcula o resto.</p>
-  ${debtBoard(ds)}
-  <div class="person-tabs">${owners.map(o => `<button class="${st.bkOwner === o.id ? "on" : ""}" data-bkowner="${o.id}">${esc(o.name)}</button>`).join("")}</div>
-  ${ov.people.filter(o => st.bkOwner === "" || (st.bkOwner === "none" ? o.personId === null : o.personId === st.bkOwner)).map(card).join("")}
-  <h3 style="margin-top:20px">Produtos</h3>
-  <div class="list">${shown.map(item).join("") || `<div class="empty">Nada cadastrado ainda. Toque em "+ Adicionar".</div>`}</div>
-  ${creditors(cts)}
+      ${a.type === "CARD" ? `<button class="ghost sm" data-bill="${a.id}">Nova fatura</button>` : ""}
+      ${isCashAcc(a.type) || a.type === "CARD" ? `<label class="btnlike sm-like"><input type="file" accept=".ofx,.OFX,application/x-ofx,text/plain" data-ofx="${a.id}" style="position:absolute;width:1px;height:1px;opacity:0">Importar extrato</label>` : ""}</div>`;
+  const cashItem = (a: Acc) => `<div class="item${a.pending ? " pending" : ""}">
+    <div class="head"><span class="who bank-row">${bankBadge(a.institution ?? a.name)}<span>${accName(a)}</span></span>
+      <span class="amt">${a.pending ? `<span class="muted">saldo a informar</span>` : money(a.balanceCents ?? 0)}</span></div>
+    ${a.pending ? "" : `<div class="muted" style="margin-top:4px">Saldo informado ${money(a.openingBalanceCents)} em ${br(a.openingDate)}${a.notes ? ` · ${esc(a.notes)}` : ""}</div>`}
+    ${actions(a)}</div>`;
+  const cardItem = (a: Acc) => {
+    const used = a.openCents, lim = a.creditLimitCents, free = a.availableLimitCents, pct = lim ? Math.min(100, Math.round(used * 100 / lim)) : 0;
+    return `<div class="item${a.pending ? " pending" : ""}">
+    <div class="head"><span class="who bank-row">${bankBadge(a.institution ?? a.name)}<span>${accName(a)}</span></span>
+      <span class="amt">${a.pending ? `<span class="muted">limite a informar</span>` : money(used)}</span></div>
+    ${lim != null ? `<div class="bar" style="margin:8px 0 4px"><span style="width:${pct}%" class="${pct >= 90 ? "hot" : ""}"></span></div>` : ""}
+    <div class="meta">
+      ${lim != null ? `<span class="muted">Limite ${money(lim)}</span><span class="muted">Usado ${money(used)}</span><span class="${free != null && free <= 0 ? "neg" : "muted"}">Disponível ${money(free ?? 0)}</span>` : ""}
+      ${a.closingDay ? `<span class="chip">fecha dia ${a.closingDay}</span><span class="chip SETTLED">melhor compra dia ${bestDay(a.closingDay)}</span>` : ""}
+      ${a.dueDay ? `<span class="chip">vence dia ${a.dueDay}</span>` : ""}
+      ${a.nextDueDate && !a.overdueCount ? (d => d ? `<span class="chip ${d.cls}">⏳ ${d.txt}</span>` : "")(daysLeft(a.nextDueDate)) : ""}
+      ${a.overdueCount ? `<span class="chip OVERDUE">fatura atrasada · ${a.maxDaysOverdue} dias</span>` : ""}
+      ${a.monthlyRateBp != null ? `<span class="chip">${rateTxt(a.monthlyRateBp)}</span>` : ""}
+    </div>${actions(a)}</div>`;
+  };
+  const section = (title: string, total: string, list: Acc[], render: (a: Acc) => string, empty: string) => `
+    <div class="row spread" style="margin-top:20px"><h3 style="margin:0">${title}</h3><span class="muted">${total}</span></div>
+    <div class="list">${list.map(render).join("") || `<div class="empty">${empty}</div>`}</div>`;
+  const cardsUsed = cards.filter(a => !a.pending).reduce((t, a) => t + a.openCents, 0);
+  const cardsFree = cards.filter(a => !a.pending && a.availableLimitCents != null).reduce((t, a) => t + (a.availableLimitCents ?? 0), 0);
+  return `<div class="row spread"><h2>Bancos</h2><button data-newacc>+ Adicionar</button></div>
+  <p class="muted">Suas contas, cartões e investimentos. Empréstimos e dívidas ficam em <button class="ghost sm" data-goto="dividas">Dívidas</button>.</p>
+  ${section("Contas", `saldo <b>${money(sum(cash))}</b>`, cash, cashItem, "Nenhuma conta. Toque em \"+ Adicionar\".")}
+  ${section("Cartões de crédito", `usado <b>${money(cardsUsed)}</b> · disponível ${money(cardsFree)}`, cards, cardItem, "Nenhum cartão.")}
+  ${section("Investimentos e reservas", `total <b>${money(sum(inv))}</b>`, inv, cashItem, "Nenhum investimento.")}
   ${trs.length ? `<h3 style="margin-top:20px">Últimas transferências</h3>
   <div class="card scroll"><table><tr><th>Data</th><th>De</th><th>Para</th><th>Valor</th><th>Quem lançou</th><th></th></tr>
     ${trs.map(t => `<tr><td>${br(t.day)}</td><td>${esc(t.fromLabel)}</td><td>${esc(t.toLabel)}</td><td>${money(t.amountCents)}</td><td>${esc(t.createdByName ?? "—")}</td>
-      <td>${isAdmin() || t.createdBy === st.me?.id ? `<button class="ghost sm" data-edittr="${t.id}">Editar</button> <button class="danger sm" data-deltr="${t.id}">Excluir</button>` : ""}</td></tr>`).join("")}</table></div>` : ""}
-  <div class="card" style="margin-top:20px"><div class="row spread"><h3 style="margin:0">Por onde começar</h3><span class="muted">total ${money(po.totalCents)} · juros ≈ <b class="neg">${money(po.monthlyInterestCents)}/mês</b></span></div>
-    <div class="scroll" style="margin-top:10px"><table><tr><th>De quem</th><th>Deve</th><th>Juros por mês</th><th>Atrasadas</th><th>Negativadas</th></tr>
-      ${po.owners.map(o => `<tr><td>${esc(o.name)}</td><td>${money(o.openCents)}</td><td class="${o.monthlyInterestCents ? "neg" : ""}">${money(o.monthlyInterestCents)}${o.unknownRates ? ` <span class="muted">+ ${o.unknownRates} sem taxa</span>` : ""}</td>
-        <td>${o.overdueCount}</td><td>${o.negativados}</td></tr>`).join("")}</table></div>
-    <div class="person-tabs" style="margin-top:14px">${(Object.keys(STRATEGY) as (keyof typeof STRATEGY)[]).map(k => `<button class="${st.bkStrategy === k ? "on" : ""}" data-strategy="${k}">${STRATEGY[k][0]}</button>`).join("")}</div>
-    <p class="muted">${STRATEGY[st.bkStrategy][1]} ${po.unknownRates ? `<b>${po.unknownRates} item(ns) sem juros informado</b>: complete a taxa (fatura, linha CET) ou espere a pesquisa.` : ""}</p>
-    ${po.items.length ? `<ol class="payoff">${po.items.map(x => `<li><div class="row spread"><b>${esc(x.name)}</b><span class="${x.daysOverdue ? "neg" : ""}">${money(x.openCents)}</span></div>
-      <span class="muted">${esc(x.ownerName)} · ${x.dueDate ? `vence ${br(x.dueDate)}` : "sem data"} · ${x.reasons.map(esc).join(" · ")}${x.monthlyInterestCents ? ` · custa ≈ ${money(x.monthlyInterestCents)}/mês` : ""}</span></li>`).join("")}</ol>` : `<p class="muted">Nenhuma dívida em aberto.</p>`}</div>`;
+      <td>${isAdmin() || t.createdBy === st.me?.id ? `<button class="ghost sm" data-edittr="${t.id}">Editar</button> <button class="danger sm" data-deltr="${t.id}">Excluir</button>` : ""}</td></tr>`).join("")}</table></div>` : ""}`;
 }
 
-export function accForm(a?: Acc, known: string[] = []) {
+/* ===================== Dívidas: um lugar só ===================== */
+export async function dividasPage() {
+  const [accs, ds, po, cts, pays] = await Promise.all([api<Acc[]>("/accounts"), api<DebtSummary>("/debts/summary"), api<Payoff>(`/payoff-order?strategy=${st.bkStrategy}`),
+    api<Contact[]>("/contacts").catch(() => [] as Contact[]), api<Title[]>("/titles?kind=PAYABLE&status=open").catch(() => [] as Title[])]);
+  const loans = accs.filter(a => a.active && a.type === "LOAN");
+  const open = loans.filter(a => a.openCount > 0 || a.pending).sort((x, y) => (x.nextDueDate ?? "9999").localeCompare(y.nextDueDate ?? "9999"));
+  const done = loans.filter(a => a.openCount === 0 && !a.pending);
+  const contact = new Map(cts.map(c => [c.name.toLowerCase(), c]));
+  // Dívidas soltas: contas a pagar marcadas como dívida mas sem produto (ex.: antigas).
+  const loose = pays.filter(t => t.nature === "DEBT" && !t.accountId);
+  const loanItem = (a: Acc) => {
+    const c = contact.get((a.institution ?? "").toLowerCase());
+    const parts = pays.filter(t => t.accountId === a.id).sort((x, y) => (x.dueDate ?? "9999").localeCompare(y.dueDate ?? "9999"));
+    const next = parts[0];
+    return `<div class="item${a.pending ? " pending" : ""}">
+      <div class="head"><span class="who bank-row">${bankBadge(a.institution ?? a.name)}<span>${esc(a.institution ?? a.name)}<span class="muted" style="font-weight:400"> · ${esc(a.name)}</span></span></span>
+        <span class="amt">${a.pending ? `<span class="muted">parcelas a informar</span>` : money(a.openCents)}</span></div>
+      <div class="meta">
+        ${a.pending ? `<span class="chip NO_VALUE">a completar</span>` : `<span class="muted">${a.openCount} parcela(s)</span>`}
+        ${next ? `<span class="muted">próxima ${money(next.openCents)} em ${br(next.dueDate)}</span>${(d => d ? `<span class="chip ${d.cls}">⏳ ${d.txt}</span>` : "")(daysLeft(next.dueDate))}` : ""}
+        ${a.overdueCount ? `<span class="chip OVERDUE">${a.overdueCount} atrasada(s)</span>` : ""}
+        <span class="chip ${a.monthlyRateBp == null ? "NO_VALUE" : ""}">${rateTxt(a.monthlyRateBp)}</span>
+        ${a.negativado ? `<span class="chip OVERDUE">nome negativado</span>` : ""}
+        ${c?.phone ? `<span class="muted">📞 ${esc(c.phone)}</span>` : ""}
+      </div>
+      <div class="actions">${pendingBtn(a)}${next ? `<button class="sm" data-pay="${next.id}">Pagar próxima</button>` : ""}
+        ${parts.length > 1 ? `<button class="ghost sm" data-goto="pagar">Ver parcelas</button>` : ""}
+        <button class="ghost sm" data-editacc="${a.id}">Editar</button>${c ? `<button class="ghost sm" data-editcontact="${c.id}">Contato</button>` : ""}</div></div>`;
+  };
+  const total = open.reduce((t, a) => t + a.openCents, 0) + loose.reduce((t, x) => t + x.openCents, 0);
+  return `<div class="row spread"><h2>Dívidas</h2><button data-newdebt>+ Dívida</button></div>
+  <p class="muted">Empréstimos de bancos, apps e pessoas. Total em aberto: <b class="neg">${money(total)}</b>. Faturas de cartão ficam em <button class="ghost sm" data-goto="bancos">Bancos</button>.</p>
+  ${debtBoard(ds)}
+  <div class="list" style="margin-top:12px">${open.map(loanItem).join("") || `<div class="empty">Nenhuma dívida em aberto.</div>`}</div>
+  ${loose.length ? `<h3 style="margin-top:20px">Outras dívidas</h3><div class="list">${loose.map(t => `<div class="item"><div class="head"><span class="who bank-row">${bankBadge(t.counterparty)}<span>${esc(t.counterparty)}</span></span><span class="amt">${money(t.openCents)}</span></div>
+    <div class="meta">${t.dueDate ? `<span class="muted">vence ${br(t.dueDate)}</span>${(d => d ? `<span class="chip ${d.cls}">⏳ ${d.txt}</span>` : "")(daysLeft(t.dueDate))}` : `<span class="muted">sem data</span>`}</div>
+    <div class="actions"><button class="sm" data-pay="${t.id}">Pagar</button><button class="ghost sm" data-edit="${t.id}">Editar</button></div></div>`).join("")}</div>` : ""}
+  ${done.length ? `<details style="margin-top:16px"><summary>Quitadas (${done.length}) 🎉</summary><div class="list" style="margin-top:8px">${done.map(a => `<div class="item"><div class="head"><span class="who bank-row">${bankBadge(a.institution ?? a.name)}<span>${esc(a.institution ?? a.name)} · ${esc(a.name)}</span></span><span class="amt pos">quitada</span></div>
+    <div class="actions"><button class="ghost sm" data-editacc="${a.id}">Editar</button></div></div>`).join("")}</div></details>` : ""}
+  ${po.items.length ? `<div class="card" style="margin-top:20px"><div class="row spread"><h3 style="margin:0">Ordem para quitar</h3><span class="muted">juros ≈ <b class="neg">${money(po.monthlyInterestCents)}/mês</b></span></div>
+    <div class="person-tabs" style="margin-top:10px">${(Object.keys(STRATEGY) as (keyof typeof STRATEGY)[]).map(k => `<button class="${st.bkStrategy === k ? "on" : ""}" data-strategy="${k}">${STRATEGY[k][0]}</button>`).join("")}</div>
+    <p class="muted">${STRATEGY[st.bkStrategy][1]} ${po.unknownRates ? `<b>${po.unknownRates} sem juros informado</b>: informe a taxa para a ordem ficar certa.` : ""}</p>
+    <ol class="payoff">${po.items.map(x => `<li><div class="row spread"><b>${esc(x.name)}</b><span class="${x.daysOverdue ? "neg" : ""}">${money(x.openCents)}</span></div>
+      <span class="muted">${x.dueDate ? `vence ${br(x.dueDate)}` : "sem data"} · ${x.reasons.map(esc).join(" · ")}${x.monthlyInterestCents ? ` · custa ≈ ${money(x.monthlyInterestCents)}/mês` : ""}</span></li>`).join("")}</ol></div>` : ""}`;
+}
+
+export function accForm(a?: Acc, known: string[] = [], preset?: AccType) {
   const own = (sel: string | null | undefined) => `<option value="">Dos dois / casa</option>${st.people.filter(p => p.active).map(p => `<option value="${p.id}" ${sel === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}`;
   const t = a?.type;
   return `<datalist id="banks">${[...new Set([...known, ...BANKS])].map(b => `<option value="${esc(b)}">`).join("")}</datalist>
-    ${a ? "" : `<div class="full"><label>O que é</label><select name="type">${(Object.keys(ACC_TYPE) as AccType[]).map(k => `<option value="${k}">${ACC_TYPE[k]}</option>`).join("")}</select></div>`}
+    ${a ? "" : `<div class="full"><label>O que é</label><select name="type">${(Object.keys(ACC_TYPE) as AccType[]).map(k => `<option value="${k}" ${k === preset ? "selected" : ""}>${ACC_TYPE[k]}</option>`).join("")}</select></div>`}
     <div><label>Credor: banco, loja ou pessoa</label><input name="inst" list="banks" maxlength="80" value="${esc(a?.institution)}" placeholder="ex.: Nubank, João"></div>
     <div><label>Apelido</label><input name="name" required maxlength="80" value="${esc(a?.name ?? "")}" placeholder="ex.: Conta, Cartão roxo"></div>
     <div class="full"><label>De quem</label><select name="owner">${own(a?.ownerPersonId ?? st.me?.personId)}</select></div>
@@ -164,9 +207,9 @@ export function loanRate(f: FormData): { bp: number | null; hint: string; source
 }
 export const rateOf = (f: FormData) => { const v = str(f, "rate").replace(",", "."); if (!v) return null; const n = Math.round(Number(v) * 100); if (!Number.isFinite(n) || n < 0) throw new ApiError(400, "INVALID", "Juros inválido."); return n; };
 export const intOf = (f: FormData, k: string) => (str(f, k) ? Number(str(f, k)) : null);
-export async function newAccount() {
+export async function newAccount(preset?: AccType) {
   const known = (await api<Contact[]>("/contacts").catch(() => [] as Contact[])).map(c => c.name);
-  openDialog("Adicionar banco, cartão ou dívida", accForm(undefined, known), "Salvar", async f => {
+  openDialog(preset === "LOAN" ? "Nova dívida" : "Adicionar conta, cartão ou investimento", accForm(undefined, known, preset), "Salvar", async f => {
     const type = str(f, "type") as AccType;
     const body: Record<string, unknown> = { type, name: str(f, "name"), institution: str(f, "inst") || null, ownerPersonId: str(f, "owner") || null,
       notes: str(f, "notes") || null };
@@ -235,18 +278,6 @@ export async function transferDialog(fromId: string) {
 }
 
 /* ===================== Credores (bancos, lojas e pessoas de fora da família) ===================== */
-function creditors(cts: Contact[]) {
-  const people = cts.filter(c => c.kind === "PESSOA" || c.openCents > 0);
-  return `<div class="card" style="margin-top:20px"><div class="row spread"><h3 style="margin:0">Credores</h3><button class="sm" data-newcontact>+ Credor</button></div>
-    <p class="muted">Quem empresta: bancos, lojas e pessoas (ex.: um amigo). Para cadastrar a dívida, use "+ Adicionar" → Empréstimo e escolha o credor.</p>
-    ${people.length ? `<div class="list">${people.map(c => `<div class="item"><div class="head"><span class="who bank-row">${bankBadge(c.name, 28)}<span>${esc(c.name)}</span></span>
-      <span class="amt">${c.openCents ? money(c.openCents) : "nada em aberto"}</span></div>
-      <div class="meta">${c.openCount ? `<span class="chip">${c.openCount} parcela(s)</span>` : ""}${c.nextDue ? `<span class="muted">próxima ${br(c.nextDue)}</span> ${dChip(c.nextDue)}` : ""}
-        ${c.phone ? `<span class="muted">📞 ${esc(c.phone)}</span>` : ""}${c.email ? `<span class="muted">✉️ ${esc(c.email)}</span>` : ""}</div>
-      ${c.notes ? `<div class="muted">${esc(c.notes)}</div>` : ""}
-      <div class="actions"><button class="ghost sm" data-editcontact="${c.id}">Editar</button></div></div>`).join("")}</div>`
-      : `<div class="empty">Nenhum credor pessoa cadastrado.</div>`}</div>`;
-}
 const contactForm = (c?: Contact) => `
   <div class="full"><label>Nome</label><input name="name" required maxlength="80" value="${esc(c?.name)}"></div>
   <div><label>Tipo</label><select name="kind"><option value="PESSOA" ${c?.kind !== "EMPRESA" ? "selected" : ""}>Pessoa física</option><option value="EMPRESA" ${c?.kind === "EMPRESA" ? "selected" : ""}>Banco / loja / empresa</option></select></div>

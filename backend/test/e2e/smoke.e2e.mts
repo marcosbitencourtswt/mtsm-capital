@@ -83,11 +83,9 @@ try {
   check(rec?.openCents === 30000 && rec?.dueDate === "2030-02-10", "ainda vou receber vira conta a receber");
 
   // credor pessoa + empréstimo com juros calculado sozinho
-  await adm.goto(`${U}/#bancos`); await adm.reload(); await adm.waitForSelector("[data-newcontact]");
   const RUN = Date.now() % 1000000, CRED = `Credor E2E ${RUN}`, EMP = `Empréstimo E2E ${RUN}`;
-  await adm.click("[data-newcontact]"); await adm.fill("#dlg [name=name]", CRED); await adm.click("#dlg button[type=submit]");
-  await adm.waitForFunction((n: string) => document.getElementById("view")!.innerText.includes(n), CRED);
-  await adm.click("[data-newacc]"); await adm.selectOption("#dlg [name=type]", "LOAN");
+  await adm.goto(`${U}/#dividas`); await adm.reload(); await adm.waitForSelector("[data-newdebt]");
+  await adm.click("[data-newdebt]"); await adm.waitForSelector("#dlg [name=inst_v]");
   await adm.fill("#dlg [name=inst]", CRED); await adm.fill("#dlg [name=name]", EMP);
   await adm.fill("#dlg [name=inst_v]", "100,00"); await adm.fill("#dlg [name=rem]", "12"); await adm.fill("#dlg [name=tot]", "12");
   await adm.fill("#dlg [name=first]", "2030-03-10"); await adm.fill("#dlg [name=recv]", "1.000,00");
@@ -97,8 +95,8 @@ try {
   const loan = await adm.evaluate(async (n: string) => (await (await fetch("/api/v1/personal/accounts")).json()).find((a: { name: string }) => a.name === n), EMP);
   check(loan?.monthlyRateBp === 292 && /Calculado/.test(loan?.rateSource ?? "") && loan?.institution === CRED, "empréstimo salvo com a taxa calculada e o credor");
   const cr = await adm.evaluate(async (n: string) => (await (await fetch("/api/v1/personal/contacts")).json()).find((c: { name: string }) => c.name === n), CRED);
-  check(cr?.openCents === 120000 && cr?.kind === "PESSOA" && cr?.nextDue === "2030-03-10", "credor mostra quanto falta e a próxima parcela");
-  await adm.reload(); await adm.waitForSelector("[data-newcontact]");
+  check(cr?.openCents === 120000 && cr?.nextDue === "2030-03-10", "credor mostra quanto falta e a próxima parcela");
+  await adm.reload(); await adm.waitForSelector("[data-newdebt]");
   check(/faltam \d+ dias/.test(await adm.innerText("#view")), "mostra quantos dias faltam");
 
   // Painel: para onde foi o dinheiro + conversão de empréstimo cadastrado como conta
@@ -117,7 +115,7 @@ try {
   // cadastro a completar: empréstimo sem parcelas → "Informar parcelas"
   const pend = await adm.evaluate(async () => (await (await fetch("/api/v1/personal/accounts", { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ type: "LOAN", name: "Empréstimo", institution: "App Pendente E2E", pending: true }) })).json()).id);
-  await adm.goto(`${U}/#bancos`); await adm.reload(); await adm.waitForSelector(`[data-installments="${pend}"]`);
+  await adm.goto(`${U}/#dividas`); await adm.reload(); await adm.waitForSelector(`[data-installments="${pend}"]`);
   check((await adm.locator(".item.pending .bank-badge").count()) >= 1, "cadastro pendente aparece com selo e 'a completar'");
   await adm.click(`[data-installments="${pend}"]`); await adm.waitForSelector("#dlg [name=inst_v]");
   await adm.fill("#dlg [name=inst_v]", "100,00"); await adm.fill("#dlg [name=rem]", "12"); await adm.fill("#dlg [name=tot]", "12");
@@ -128,7 +126,7 @@ try {
   check(pl?.pending === false && pl?.openCount === 12 && pl?.monthlyRateBp === 292, "empréstimo completado com parcelas e taxa");
 
   // todas as telas abrem sem erro
-  for (const t of ["painel", "pedidos", "combinados", "bancos", "pagar", "receber", "extrato", "indicadores", "ranking", "pessoas", "futuro", "admin", "config"]) {
+  for (const t of ["painel", "pedidos", "combinados", "bancos", "dividas", "pagar", "receber", "extrato", "indicadores", "ranking", "pessoas", "futuro", "admin", "config"]) {
     await adm.goto(`${U}/#${t}`); await adm.reload();
     // Tela abriu = tem conteúdo e não caiu no aviso de falha da API (o vermelho de "contas vencidas" é legítimo).
     const ok = await adm.waitForFunction(() => { const v = document.getElementById("view")!; return v.children.length > 0 && !/Sem conexão com a API|Erro interno/.test(v.innerText); },

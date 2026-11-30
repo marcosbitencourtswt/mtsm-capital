@@ -22,7 +22,7 @@ export async function indicadoresPage() {
   const months = r.trend.map(t => t.month);
   return `<div class="row spread rep-head"><h2>Indicadores</h2>
       <form class="rep-f" id="rep-f"><input type="month" name="m" value="${r.month}" aria-label="Mês"><button class="ghost sm">Ver</button>
-      <button type="button" class="sm" data-print>Gerar relatório (PDF)</button></form></div>
+      <button type="button" class="sm" data-print>Gerar relatório (PDF)</button><button type="button" class="ghost sm" data-goto="extrato">Extrato</button></form></div>
     <p class="print-only muted">MTSM Capital · ${getEntity() === "personal" ? "Pessoal" : "Byte4Tech (PJ)"} · ${monthLabel(r.month)} · gerado em ${br(today())}</p>
     <div class="alert ${k.resultCents < 0 ? "danger" : ""}"><b>${monthLabel(r.month)}:</b> ${verdict}</div>
     <div class="grid kpis-6" role="list">

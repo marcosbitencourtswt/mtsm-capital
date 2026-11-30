@@ -1,6 +1,6 @@
 import { painel } from "./pages/painel.js";
 import { adminPage, newUser, editUser, resetUser, downloadBackup } from "./pages/admin.js";
-import { bancosPage, newAccount, editAccount, billDialog, editTransfer, transferDialog, newContact, editContact, installmentsDialog } from "./pages/bancos.js";
+import { bancosPage, dividasPage, newAccount, editAccount, billDialog, editTransfer, transferDialog, newContact, editContact, installmentsDialog } from "./pages/bancos.js";
 import { combinadosPage, infractionDialog, blameDialog, planDialog, closeDialog, settleDialog, editRule } from "./pages/combinados.js";
 import { pedidosPage, type PReq } from "./pages/pedidos.js";
 import { indicadoresPage } from "./pages/indicadores.js";
@@ -23,9 +23,9 @@ import { importFile } from "./pages/importar.js";
 import { type Budget, SPEND_CATS } from "./pages/orcamento.js";
 
 /* ===================== Roteamento ===================== */
-export type Tab = "painel" | "admin" | "bancos" | "combinados" | "pedidos" | "indicadores" | "ranking" | "pagar" | "receber" | "pessoas" | "extrato" | "futuro" | "config";
-export const renderers: Record<Tab, () => Promise<string>> = { painel, admin: adminPage, bancos: bancosPage, combinados: combinadosPage, pedidos: pedidosPage, indicadores: indicadoresPage, ranking: rankingPage, pagar: () => titles("PAYABLE"), receber: () => titles("RECEIVABLE"), pessoas, extrato, futuro, config };
-export const TITLES: Record<Tab, string> = { painel: "Painel", admin: "Administração", bancos: "Bancos e dívidas", combinados: "Combinados", pedidos: "Pedidos de compra", indicadores: "Indicadores", ranking: "Ranking da semana", pagar: "Contas a pagar", receber: "Contas a receber", pessoas: "Pessoas da casa", extrato: "Extrato", futuro: "Futuro", config: "Ajustes" };
+export type Tab = "painel" | "admin" | "bancos" | "dividas" | "combinados" | "pedidos" | "indicadores" | "ranking" | "pagar" | "receber" | "pessoas" | "extrato" | "futuro" | "config";
+export const renderers: Record<Tab, () => Promise<string>> = { painel, admin: adminPage, bancos: bancosPage, dividas: dividasPage, combinados: combinadosPage, pedidos: pedidosPage, indicadores: indicadoresPage, ranking: rankingPage, pagar: () => titles("PAYABLE"), receber: () => titles("RECEIVABLE"), pessoas, extrato, futuro, config };
+export const TITLES: Record<Tab, string> = { painel: "Painel", admin: "Administração", bancos: "Bancos", dividas: "Dívidas", combinados: "Combinados", pedidos: "Pedidos de compra", indicadores: "Indicadores", ranking: "Ranking da semana", pagar: "Contas a pagar", receber: "Contas a receber", pessoas: "Pessoas da casa", extrato: "Extrato", futuro: "Futuro", config: "Ajustes" };
 export const side = $("#side"), scrim = $("#scrim");
 export const menu = (open: boolean) => { side.classList.toggle("open", open); scrim.classList.toggle("open", open); };
 $("#menu-btn").addEventListener("click", () => menu(true));
@@ -100,6 +100,7 @@ export function renderMe() {
   const conly = !!st.me?.conductOnly;
   document.querySelectorAll<HTMLButtonElement>("#tabs button").forEach(b => { if (b.id !== "tab-admin") b.hidden = conly && b.dataset.tab !== "combinados" && b.dataset.tab !== "pedidos"; });
   moreBtn.hidden = conly;
+  if (conly) moreBox.hidden = false; // Pedidos e Combinados ficam no "Mais": para quem só usa isso, aparece aberto
   $("#fab").hidden = !st.me || conly;
   if (conly && st.tab !== "pedidos") { st.tab = "combinados"; if (location.hash !== "#combinados") history.replaceState(null, "", "#combinados"); }
   if (!isAdmin() && st.tab === "admin") st.tab = "painel";
@@ -219,6 +220,7 @@ view.addEventListener("click", async e => {
     else if (d.cbweek !== undefined) { const n = Number(d.cbweek); if (n === 0) st.cbDate = today(); else { const x = new Date(`${st.cbDate}T12:00:00`); x.setDate(x.getDate() + n); st.cbDate = x.toLocaleDateString("sv-SE"); } await render(); }
     else if (d.infraction !== undefined) await infractionDialog();
     else if (d.newacc !== undefined) await newAccount();
+    else if (d.newdebt !== undefined) await newAccount("LOAN");
     else if (d.convert !== undefined) await convertDialog();
     else if (d.installments) await installmentsDialog(d.installments);
     else if (d.newcontact !== undefined) newContact();

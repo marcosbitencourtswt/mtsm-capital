@@ -8,8 +8,6 @@ import { expenseFields, submitExpense, incomeFields, submitIncome } from "./lanc
  // "" = todas, "none" = casa/geral, ou id
 /* ===================== Contas a pagar / receber ===================== */
 export async function titles(kind: Kind) {
-  const myP = st.me?.personId ?? null;
-  if (!st.personFilterSet && myP && getEntity() === "personal") { st.personFilter = `${myP}+none`; st.personFilterSet = true; }
   const list = await api<Title[]>(`/titles?kind=${kind}&status=${st.statusFilter}${st.personFilter ? `&person=${st.personFilter}` : ""}`);
   const label = kind === "PAYABLE" ? "Contas a pagar" : "Contas a receber";
   const total = list.reduce((s, t) => s + Math.max(0, t.openCents), 0);
@@ -18,8 +16,6 @@ export async function titles(kind: Kind) {
   <div class="row spread"><h2>${label}</h2><button data-new="${kind}">+ Nova</button></div>
   <div class="row" style="margin-bottom:12px">${f("open", "Em aberto")}${f("settled", kind === "PAYABLE" ? "Pagas" : "Recebidas")}${f("all", "Todas")}
     <span class="muted" style="margin-left:auto">Em aberto: <b>${money(total)}</b></span></div>
-  ${getEntity() === "personal" ? `<div class="row tabs-p" style="margin-bottom:12px">${pTab(myP ? `${myP}+none` : null, "Minhas + casa")}
-    ${st.people.filter(p => p.active && p.id !== myP).map(p => pTab(p.id, esc(p.name))).join("")}${pTab("none", "Só da casa")}${pTab("", "Todas")}</div>` : ""}
   <div class="list">${list.length ? list.map(titleItem).join("") : `<div class="empty">Nenhuma conta aqui. Toque em "+ Nova".</div>`}</div>`;
 }
 const pTab = (v: string | null, l: string) => (v == null ? "" : `<button class="${st.personFilter === v ? "" : "ghost"} sm" data-pf="${v}">${l}</button>`);

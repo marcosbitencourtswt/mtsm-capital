@@ -446,7 +446,7 @@ export async function convertToDebt(db: Db, e: Entity, u: SessionUser, titleIds:
       const inst = (await c.query("SELECT id FROM institution WHERE entity_code = $1 AND lower(name) = lower($2)", [e, name])).rows[0].id as string;
       let acc = (await c.query("SELECT id FROM account WHERE entity_code = $1 AND institution_id = $2 AND type = 'LOAN' AND active ORDER BY created_at LIMIT 1", [e, inst])).rows[0]?.id as string | undefined;
       if (!acc) acc = (await c.query(`INSERT INTO account (entity_code, institution_id, owner_person_id, type, name, created_by)
-        VALUES ($1, $2, $3, 'LOAN', 'Empréstimo', $4) RETURNING id`, [e, inst, list[0].person_id ?? null, u.id])).rows[0].id as string;
+        VALUES ($1, $2, $3, 'LOAN', 'Empréstimo', $4) RETURNING id`, [e, inst, list[0].person_id ?? (e === "PERSONAL" ? u.personId : null), u.id])).rows[0].id as string;
       await c.query("UPDATE title SET nature = 'DEBT', category = 'DIVIDA', account_id = $2 WHERE id = ANY($1::uuid[])", [list.map(r => r.id), acc]);
       out.push({ creditor: name, accountId: acc!, count: list.length });
     }
