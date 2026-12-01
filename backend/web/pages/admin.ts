@@ -3,7 +3,7 @@ import { st, isRoot, openDialog, str, toast, isAdmin } from "../core.js";
 import { root } from "../api.js";
 import { esc, br } from "../fmt.js";
 import { nick } from "./ranking.js";
-import { tokenCard } from "./cupons.js";
+import { tokenCard, type WToken } from "./cupons.js";
 import { encryptBackup } from "../backup-crypto.js";
 
 /** Cópia de segurança sob demanda: dados do servidor, criptografados AQUI no aparelho com a senha digitada. */
@@ -117,6 +117,18 @@ export async function adminPage() {
     <div class="card">${log.length ? `<ul class="pays">${log.map(l => `<li><span><b>${esc(l.who)}</b> ${esc(l.action)} <b>${esc(l.what.toLowerCase())}</b>${l.label ? `: ${esc(l.label)}` : ""}${l.changed.length ? ` <span class="muted">(${l.changed.slice(0, 5).map(esc).join(", ")})</span>` : ""}</span><span class="muted">${dt(l.at)}</span></li>`).join("")}</ul>` : `<p class="muted">Nada encontrado com esses filtros.</p>`}</div>
     ${isRoot() ? `<form class="form card" id="ret-f"><div><label>Guardar o registro por (meses, 0 = sem limite)</label><input name="m" type="number" min="0" max="600" value="${ret.months}" required></div>
       <div><button class="ghost">Salvar</button></div><p class="muted full">Recomendado: 0 (sem limite). Se limitar, o que sair do banco fica só nas cópias mensais permanentes do backup.</p></form>` : ""}
-    ${isRoot() ? backupCard() + await tokenCard() : ""}
+    ${isRoot() ? backupCard() + await assistantCard() + await tokenCard() : ""}
     <details class="card"><summary>Versão do banco (${stData.migrations.length} atualizações aplicadas)</summary><ul class="pays">${stData.migrations.map(m => `<li><span>${esc(m.name)}</span><span class="muted">${dt(m.appliedAt)}</span></li>`).join("")}</ul></details>`;
+}
+
+/** Chave do assistente: o Claude lança direto no app (lê e cadastra; não apaga nem mexe na administração). */
+async function assistantCard() {
+  const keys = await root<WToken[]>("/admin/assistant-keys").catch(() => [] as WToken[]);
+  const active = keys.filter(k => !k.revokedAt && new Date(k.expiresAt) > new Date());
+  return `<div class="card"><h3>Chave do assistente (Claude)</h3>
+    <p class="muted">Deixa o Claude lançar por você: lê saldos, faturas e dívidas; cadastra bancos, cartões e dívidas; lança pagamentos e recebimentos.
+      <b>Não pode</b> apagar nada, mexer em usuários, senhas, administração ou fazer o repasse PJ → PF. Tudo o que ele fizer aparece no registro como "Assistente (Claude)".</p>
+    ${active.length ? `<ul class="imp">${active.map(k => `<li><div class="row spread"><span>${esc(k.label)} · vence ${br(k.expiresAt.slice(0, 10))}${k.lastUsedAt ? ` · último uso ${br(k.lastUsedAt.slice(0, 10))}` : " · nunca usada"}</span>
+      <button class="danger sm" data-asstrevoke="${k.id}">Revogar</button></div></li>`).join("")}</ul>` : `<p class="muted">Nenhuma chave ativa.</p>`}
+    <div class="row"><button class="sm" data-asstnew>Criar chave (30 dias)</button></div></div>`;
 }

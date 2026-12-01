@@ -1351,3 +1351,40 @@ describe("Converter empréstimo já pago", () => {
     expect(st.months[0]!.amortizationCents).toBeGreaterThanOrEqual(345000);
   });
 });
+
+describe("Chave do assistente (Claude)", () => {
+  const asst = async (method: string, path: string, key: string, body?: unknown) => {
+    const r = await app.request(path, { method, headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: body ? JSON.stringify(body) : undefined });
+    const text = await r.text();
+    return { status: r.status, json: text && r.headers.get("content-type")?.includes("json") ? JSON.parse(text) : text };
+  };
+  it("lê e lança com escopo fechado, fica no registro como Assistente e pode ser revogada", async () => {
+    const k = await req("POST", "/api/v1/admin/assistant-keys", { days: 30 });
+    expect(k.status).toBe(201);
+    const key = k.json.token as string;
+    expect(key.startsWith("mtsm_asst_")).toBe(true);
+    // lê
+    expect((await asst("GET", `${P}/accounts`, key)).status).toBe(200);
+    expect((await asst("GET", "/api/v1/byte4tech/titles", key)).status).toBe(200);
+    // lança
+    const g = await asst("POST", `${P}/expenses/quick`, key, { amountCents: 1234, category: "ALIMENTACAO", description: "Lançado pelo assistente", date: "2027-05-02" });
+    expect(g.status).toBe(201);
+    const t = (await req("GET", `${P}/titles?status=all`)).json.find((x: { counterparty: string }) => x.counterparty === "Lançado pelo assistente");
+    expect(t).toBeTruthy();
+    const who = (await db.query("SELECT u.name FROM title t JOIN app_user u ON u.id = t.created_by WHERE t.id = $1", [t.id])).rows[0];
+    expect(who.name).toBe("Assistente (Claude)");
+    // não pode: apagar, administração, usuários, backup, repasse, criar outra chave
+    expect((await asst("DELETE", `${P}/titles/${t.id}`, key)).status).toBe(403);
+    expect((await asst("GET", "/api/v1/admin/users", key)).status).toBe(403);
+    expect((await asst("GET", "/api/v1/admin/backup", key)).status).toBe(403);
+    expect((await asst("POST", "/api/v1/admin/assistant-keys", key, {})).status).toBe(403);
+    expect((await asst("POST", "/api/v1/byte4tech/bridge", key, {})).status).toBe(403);
+    // usuário do assistente não entra por senha
+    expect((await req("POST", "/api/v1/auth/login", { email: "assistente@mtsm.local", password: "qualquer-coisa-123" })).status).toBe(422);
+    // chave errada e chave revogada
+    expect((await asst("GET", `${P}/accounts`, "mtsm_asst_" + "x".repeat(40))).status).toBe(401);
+    expect((await req("DELETE", `/api/v1/admin/assistant-keys/${k.json.id}`)).status).toBe(204);
+    expect((await asst("GET", `${P}/accounts`, key)).status).toBe(401);
+    expect(((await req("GET", "/api/v1/admin/assistant-keys")).json as { id: string; revokedAt: string | null }[]).find(x => x.id === k.json.id)!.revokedAt).toBeTruthy();
+  });
+});

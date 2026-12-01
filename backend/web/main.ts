@@ -205,6 +205,15 @@ view.addEventListener("click", async e => {
     else if (d.print !== undefined) window.print();
     else if (d.rcdel) { if (confirm("Descartar este cupom? Ele não será lido.")) { await api(`/receipts/${d.rcdel}/discard`, { method: "POST" }); toast("Cupom descartado."); await render(); } }
     else if (d.backup !== undefined) downloadBackup();
+    else if (d.asstnew !== undefined) {
+      const t = await root<{ token: string; expiresAt: string }>("/admin/assistant-keys", { method: "POST", body: { label: "Assistente (Claude)", days: 30 } });
+      openDialog("Chave do assistente — aparece só agora", `<p class="full">Copie e cole no <b>formulário seguro</b> que o Claude abrir na conversa (nunca no chat).
+        Ela vence em ${br(t.expiresAt.slice(0, 10))} e pode ser revogada aqui a qualquer momento.</p>
+        <div class="full"><input readonly value="${esc(t.token)}" style="font-family:monospace" data-selectall></div>
+        <p class="muted full">Perdeu? Revogue e crie outra.</p>`, "Fechei, já guardei", async () => {});
+      await render();
+    }
+    else if (d.asstrevoke) { if (confirm("Revogar a chave do assistente? O Claude deixa de conseguir lançar até você criar outra.")) { await root(`/admin/assistant-keys/${d.asstrevoke}`, { method: "DELETE" }); toast("Chave revogada."); await render(); } }
     else if (d.toknew !== undefined) {
       const t = await root<{ token: string; expiresAt: string }>("/admin/worker-tokens", { method: "POST", body: { label: "Leitor de cupons (Claude)", days: 90 } });
       openDialog("Chave criada — aparece só agora", `<p class="full">Quando o Claude pedir, cole esta chave no <b>formulário seguro</b> que aparece na conversa (nunca no chat). Ela vence em ${br(t.expiresAt.slice(0, 10))}.</p>

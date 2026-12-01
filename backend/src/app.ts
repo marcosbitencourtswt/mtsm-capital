@@ -7,6 +7,7 @@ import * as conduct from "./conduct.js";
 import * as admin from "./admin.js";
 import * as accounts from "./accounts.js";
 import * as contacts from "./contacts.js";
+import * as assistant from "./assistant.js";
 import * as push from "./push.js";
 import * as statement from "./statement.js";
 import * as budget from "./budget.js";
@@ -182,6 +183,13 @@ export function createApp(db: Db, opts: { cronSecret?: string; secureCookies?: b
     return c.json({ recurrences: out, auditPruned: pruned, pushed });
   });
 
+  const ENT = "/api/v1/(?:personal|byte4tech)";
+  const ASSISTANT_ALLOWED: [string, RegExp][] = [
+    ["GET", /^\/api\/v1\/auth\/me$/],
+    ["GET", new RegExp(`^${ENT}/[a-z0-9/-]+$`)], // leitura de qualquer tela das finanças
+    ["POST", new RegExp(`^${ENT}/(?:titles|titles/convert-debt|titles/[0-9a-f-]{36}/settlements|expenses/quick|incomes/quick|accounts|accounts/[0-9a-f-]{36}/(?:bill|installments)|import/accounts|transfers|contacts|recurrences|recurrences/generate)$`)],
+    ["PATCH", new RegExp(`^${ENT}/(?:titles|accounts|contacts|recurrences)/[0-9a-f-]{36}$`)],
+  ];
   const CONDUCT_ONLY_ALLOWED: [string, RegExp][] = [
     ["GET", /^\/api\/v1\/auth\/me$/], ["POST", /^\/api\/v1\/auth\/password$/], ["POST", /^\/api\/v1\/auth\/2fa\/(setup|enable|disable)$/],
     ["GET", /^\/api\/v1\/personal\/people$/], ["GET", /^\/api\/v1\/personal\/conduct\/(board|rules|allowance)$/], ["POST", /^\/api\/v1\/personal\/conduct\/checks$/],
@@ -259,12 +267,17 @@ export function createApp(db: Db, opts: { cronSecret?: string; secureCookies?: b
   });
   v1.post("/auth/logout", async c => { await auth.logout(db, getCookie(c, COOKIE)); deleteCookie(c, COOKIE, { path: "/" }); return c.body(null, 204); });
 
-  /* ---- Daqui para baixo: precisa estar logado ---- */
+  /* ---- Daqui para baixo: precisa estar logado (sessão) ou usar a chave do assistente ---- */
   v1.use("*", async (c, next) => {
     const token = getCookie(c, COOKIE);
-    const user = await auth.sessionUser(db, token);
+    let user = await auth.sessionUser(db, token);
+    let viaKey = false;
+    if (!user && c.req.header("authorization")?.startsWith("Bearer mtsm_asst_")) { user = await assistant.keyUser(db, c.req.header("authorization")); viaKey = !!user; }
     if (!user) throw new AppError(401, "UNAUTHENTICATED", "Faça login para continuar.");
-    c.set("user", user); c.set("token", token!);
+    c.set("user", user); c.set("token", token ?? "");
+    // Chave do assistente: lista fechada do que pode (ler e cadastrar). Nada de apagar, usuários ou administração.
+    if (viaKey && !ASSISTANT_ALLOWED.some(([m, re]) => m === c.req.method && re.test(c.req.path)))
+      throw new AppError(403, "ASSISTANT_SCOPE", "A chave do assistente não permite esta ação.");
     // Perfil "só combinados": lista fechada do que pode — o resto (finanças) é negado no servidor, não só escondido na tela.
     if (user.conductOnly && !CONDUCT_ONLY_ALLOWED.some(([m, re]) => m === c.req.method && re.test(c.req.path)))
       throw new AppError(403, "CONDUCT_ONLY", "Seu acesso é só aos combinados.");
@@ -303,6 +316,12 @@ export function createApp(db: Db, opts: { cronSecret?: string; secureCookies?: b
     c.header("cache-control", "no-store");
     return c.json(await backup.dump(db));
   });
+  v1.get("/admin/assistant-keys", async c => { if (!c.get("user").isRoot) throw new AppError(403, "ROOT_ONLY", "Só o root."); return c.json(await assistant.listKeys(db)); });
+  v1.post("/admin/assistant-keys", async c => {
+    const i = await body(c, z.object({ label: z.string().trim().max(60).optional(), days: z.number().int().min(1).max(365).optional() }).strict());
+    return c.json(await assistant.createKey(db, c.get("user"), i.label ?? "Assistente (Claude)", i.days ?? 30), 201);
+  });
+  v1.delete("/admin/assistant-keys/:id", async c => { await assistant.revokeKey(db, c.get("user"), param(c, "id")); return c.body(null, 204); });
   v1.get("/admin/worker-tokens", async c => { requireAdmin(c); return c.json(await receipts.listTokens(db)); });
   v1.post("/admin/worker-tokens", async c => {
     const i = await body(c, z.object({ label: z.string().trim().max(60).optional(), days: z.number().int().min(1).max(365).optional() }).strict());

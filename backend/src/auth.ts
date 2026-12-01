@@ -56,7 +56,8 @@ export async function login(db: Db, emailRaw: string, pw: string, userAgent?: st
   await checkIp(db, ip);
   const r = await db.query(`SELECT ${USER_COLS}, u.password_hash, u.active, u.failed_attempts, u.locked_until FROM app_user u WHERE u.email = $1`, [email]);
   const u = r.rows[0];
-  if (!u || !u.active) { await verifyPassword(pw, DUMMY); await recordIp(db, ip, false); throw new AppError(422, "INVALID_LOGIN", "E-mail ou senha incorretos."); }
+  // O usuário do assistente só entra pela chave (nunca por senha).
+  if (!u || !u.active || email.endsWith("@mtsm.local")) { await verifyPassword(pw, DUMMY); await recordIp(db, ip, false); throw new AppError(422, "INVALID_LOGIN", "E-mail ou senha incorretos."); }
   if (u.locked_until && new Date(u.locked_until) > new Date())
     throw new AppError(422, "LOCKED", `Muitas tentativas erradas. Tente de novo em ${LOCK_MINUTES} minutos.`);
   if (!(await verifyPassword(pw, u.password_hash))) {
@@ -227,6 +228,10 @@ export async function changePassword(db: Db, userId: string, current: string, ne
 
 /* ---------- Administração de usuários (só ADMIN) ---------- */
 const PUBLIC_COLS = `id, email, name, nickname, role, person_id AS "personId", is_guardian AS "isGuardian", is_root AS "isRoot", active, must_change_password AS "mustChangePassword", last_login_at AS "lastLoginAt", created_at AS "createdAt", (totp_secret IS NOT NULL) AS "totpEnabled", conduct_only AS "conductOnly"`;
+/** Usuário ativo pelo id (usado pela chave do assistente). */
+export async function userById(db: Db, id: string): Promise<SessionUser | null> {
+  return ((await db.query(`SELECT ${USER_COLS} FROM app_user u WHERE u.id = $1 AND u.active`, [id])).rows[0] as SessionUser) ?? null;
+}
 export async function listUsers(db: Db) {
   return (await db.query(`SELECT ${PUBLIC_COLS} FROM app_user ORDER BY is_root DESC, role, name`)).rows;
 }
