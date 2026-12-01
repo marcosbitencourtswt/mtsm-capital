@@ -1428,6 +1428,12 @@ describe("Bens", () => {
     expect((await call("PATCH", `${P}/assets/${id}`, { details: "editado" })).status).toBe(200);
     expect((await call("GET", `${P}/assets`)).status).toBe(200);
     expect((await call("DELETE", `${P}/assets/${id}`)).status).toBe(403);
+    // pessoas da casa: cadastra e corrige; usuários, não
+    const pr = await call("POST", `${P}/people`, { name: "Pessoa do assistente", relation: "teste" });
+    expect(pr.status).toBe(201);
+    const pid = ((await pr.json()) as { id: string }).id;
+    expect((await call("PATCH", `${P}/people/${pid}`, { relation: "corrigida" })).status).toBe(200);
+    expect((await call("POST", "/api/v1/admin/users", { email: "x@familia.test", name: "X", password: "senha-forte-1234" })).status).toBe(403);
     await req("DELETE", `/api/v1/admin/assistant-keys/${k.json.id}`);
   });
 });

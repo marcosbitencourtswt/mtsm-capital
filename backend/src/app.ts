@@ -198,6 +198,8 @@ export function createApp(db: Db, opts: { cronSecret?: string; secureCookies?: b
     ["GET", new RegExp(`^${ENT}/[a-z0-9/-]+$`)], // leitura de qualquer tela das finanças
     ["POST", new RegExp(`^${ENT}/(?:titles|titles/convert-debt|titles/[0-9a-f-]{36}/settlements|expenses/quick|incomes/quick|accounts|accounts/[0-9a-f-]{36}/(?:bill|installments)|import/accounts|transfers|contacts|assets|recurrences|recurrences/generate)$`)],
     ["PATCH", new RegExp(`^${ENT}/(?:titles|accounts|contacts|assets|recurrences)/[0-9a-f-]{36}$`)],
+    // Pessoas da casa: cadastrar e corrigir nome/relação (desativar e usuários continuam só no app).
+    ["POST", /^\/api\/v1\/personal\/people$/], ["PATCH", /^\/api\/v1\/personal\/people\/[0-9a-f-]{36}$/],
   ];
   const CONDUCT_ONLY_ALLOWED: [string, RegExp][] = [
     ["GET", /^\/api\/v1\/auth\/me$/], ["POST", /^\/api\/v1\/auth\/password$/], ["POST", /^\/api\/v1\/auth\/2fa\/(setup|enable|disable)$/],
