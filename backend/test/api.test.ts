@@ -1392,3 +1392,42 @@ describe("Chave do assistente (Claude)", () => {
     expect(((await req("GET", "/api/v1/admin/assistant-keys")).json as { id: string; revokedAt: string | null }[]).find(x => x.id === k.json.id)!.revokedAt).toBeTruthy();
   });
 });
+
+describe("Bens", () => {
+  it("bem quitado e bem em pagamento: a barra anda com os pagamentos das dívidas ligadas", async () => {
+    const q = await req("POST", `${P}/assets`, { name: "Carro A", kind: "VEICULO", details: "modelo X" });
+    expect(q.status).toBe(201);
+    // dívidas do bem: 4.000 + 4.150 + 10.000 em aberto; bem de 25.000 → 6.850 já pago
+    const mk = async (amountCents: number, dueDate: string | null) => (await req("POST", `${P}/titles`, { kind: "PAYABLE", nature: "DEBT", counterparty: "Credor do Carro", category: "DIVIDA", amountCents, dueDate })).json.id as string;
+    const ids = [await mk(400000, "2027-06-02"), await mk(415000, "2027-07-02"), await mk(1000000, null)];
+    const b = await req("POST", `${P}/assets`, { name: "Carro B", kind: "VEICULO", valueCents: 2500000, titleIds: ids });
+    expect(b.status).toBe(201);
+    type A = { id: string; name: string; status: string; paidCents: number | null; openCents: number; progressPct: number | null; nextDueDate: string | null; titles: unknown[] };
+    const get = async (n: string) => ((await req("GET", `${P}/assets`)).json as A[]).find(a => a.name === n)!;
+    expect(await get("Carro A")).toMatchObject({ status: "QUITADO", progressPct: 100 });
+    expect(await get("Carro B")).toMatchObject({ status: "EM_PAGAMENTO", paidCents: 685000, openCents: 1815000, progressPct: 27.4, nextDueDate: "2027-06-02" });
+    await req("POST", `${P}/titles/${ids[0]}/settlements`, { amountCents: 400000, paidOn: "2027-06-02" });
+    expect(await get("Carro B")).toMatchObject({ paidCents: 1085000, progressPct: 43.4, nextDueDate: "2027-07-02" });
+    // desligar uma dívida e manter as outras
+    await req("PATCH", `${P}/assets/${b.json.id}`, { titleIds: ids.slice(0, 2) });
+    expect((await get("Carro B")).titles).toHaveLength(2);
+    // dívida de outra entidade não entra
+    expect((await req("PATCH", `/api/v1/byte4tech/assets/${b.json.id}`, { name: "x" })).status).toBe(404);
+    expect((await req("POST", `${P}/assets`, { name: "Y", titleIds: ["00000000-0000-4000-8000-000000000000"] })).status).toBe(422);
+    // excluir: some da lista e as dívidas soltam
+    expect((await req("DELETE", `${P}/assets/${q.json.id}`)).status).toBe(204);
+    expect(await get("Carro A")).toBeUndefined();
+  });
+
+  it("chave do assistente cria e edita bens, mas não exclui", async () => {
+    const k = await req("POST", "/api/v1/admin/assistant-keys", { days: 1 });
+    const call = (method: string, path: string, body?: unknown) => app.request(path, { method, headers: { "content-type": "application/json", authorization: `Bearer ${k.json.token}` }, body: body ? JSON.stringify(body) : undefined });
+    const r = await call("POST", `${P}/assets`, { name: "Bem do assistente" });
+    expect(r.status).toBe(201);
+    const id = ((await r.json()) as { id: string }).id;
+    expect((await call("PATCH", `${P}/assets/${id}`, { details: "editado" })).status).toBe(200);
+    expect((await call("GET", `${P}/assets`)).status).toBe(200);
+    expect((await call("DELETE", `${P}/assets/${id}`)).status).toBe(403);
+    await req("DELETE", `/api/v1/admin/assistant-keys/${k.json.id}`);
+  });
+});

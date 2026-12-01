@@ -7,6 +7,7 @@ import { indicadoresPage } from "./pages/indicadores.js";
 import { rankingPage, editCats } from "./pages/ranking.js";
 import { titles, newTitle, editTitle, payTitle, showPays, editPay } from "./pages/titles.js";
 import { pessoas, newPerson, editPerson } from "./pages/pessoas.js";
+import { bensPage, newAsset, editAsset } from "./pages/bens.js";
 import { extrato } from "./pages/extrato.js";
 import { futuro, runSim } from "./pages/futuro.js";
 import { submitExpense, submitIncome, runJuros, openLaunch, convertDialog } from "./pages/lancar.js";
@@ -23,9 +24,9 @@ import { importFile } from "./pages/importar.js";
 import { type Budget, SPEND_CATS } from "./pages/orcamento.js";
 
 /* ===================== Roteamento ===================== */
-export type Tab = "painel" | "admin" | "bancos" | "dividas" | "combinados" | "pedidos" | "indicadores" | "ranking" | "pagar" | "receber" | "pessoas" | "extrato" | "futuro" | "config";
-export const renderers: Record<Tab, () => Promise<string>> = { painel, admin: adminPage, bancos: bancosPage, dividas: dividasPage, combinados: combinadosPage, pedidos: pedidosPage, indicadores: indicadoresPage, ranking: rankingPage, pagar: () => titles("PAYABLE"), receber: () => titles("RECEIVABLE"), pessoas, extrato, futuro, config };
-export const TITLES: Record<Tab, string> = { painel: "Painel", admin: "Administração", bancos: "Bancos", dividas: "Dívidas", combinados: "Combinados", pedidos: "Pedidos de compra", indicadores: "Indicadores", ranking: "Ranking da semana", pagar: "Contas a pagar", receber: "Contas a receber", pessoas: "Pessoas da casa", extrato: "Extrato", futuro: "Futuro", config: "Ajustes" };
+export type Tab = "painel" | "admin" | "bancos" | "dividas" | "combinados" | "pedidos" | "indicadores" | "ranking" | "pagar" | "receber" | "pessoas" | "bens" | "extrato" | "futuro" | "config";
+export const renderers: Record<Tab, () => Promise<string>> = { painel, admin: adminPage, bancos: bancosPage, dividas: dividasPage, combinados: combinadosPage, pedidos: pedidosPage, indicadores: indicadoresPage, ranking: rankingPage, pagar: () => titles("PAYABLE"), receber: () => titles("RECEIVABLE"), pessoas, bens: bensPage, extrato, futuro, config };
+export const TITLES: Record<Tab, string> = { painel: "Painel", admin: "Administração", bancos: "Bancos", dividas: "Dívidas", combinados: "Combinados", pedidos: "Pedidos de compra", indicadores: "Indicadores", ranking: "Ranking da semana", pagar: "Contas a pagar", receber: "Contas a receber", pessoas: "Pessoas da casa", bens: "Bens", extrato: "Extrato", futuro: "Futuro", config: "Ajustes" };
 export const side = $("#side"), scrim = $("#scrim");
 export const menu = (open: boolean) => { side.classList.toggle("open", open); scrim.classList.toggle("open", open); };
 $("#menu-btn").addEventListener("click", () => menu(true));
@@ -232,6 +233,9 @@ view.addEventListener("click", async e => {
     else if (d.newdebt !== undefined) await newAccount("LOAN");
     else if (d.convert !== undefined) await convertDialog();
     else if (d.installments) await installmentsDialog(d.installments);
+    else if (d.newasset !== undefined) await newAsset();
+    else if (d.editasset) await editAsset(d.editasset);
+    else if (d.delasset) { if (confirm("Excluir este bem? As dívidas ligadas continuam; só deixam de apontar para ele. Fica no registro de alterações.")) { await api(`/assets/${d.delasset}`, { method: "DELETE" }); toast("Bem excluído."); await render(); } }
     else if (d.newcontact !== undefined) newContact();
     else if (d.editcontact) await editContact(d.editcontact);
     else if (d.editacc) await editAccount(d.editacc);

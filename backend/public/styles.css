@@ -419,3 +419,7 @@ html[data-auth="out"] #fab { display: none; }
 .item .bar { height: 6px; border-radius: 3px; background: var(--surface-sunken); overflow: hidden; }
 .item .bar span { display: block; height: 100%; background: var(--accent); }
 .item .bar span.hot { background: var(--danger); }
+
+/* Bens: cartões sem clique (a ação fica nos botões) */
+.asset { cursor: default; }
+.asset .actions { margin-top: 4px; }

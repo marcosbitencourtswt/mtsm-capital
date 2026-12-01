@@ -7,6 +7,7 @@ import * as conduct from "./conduct.js";
 import * as admin from "./admin.js";
 import * as accounts from "./accounts.js";
 import * as contacts from "./contacts.js";
+import * as assets from "./assets.js";
 import * as assistant from "./assistant.js";
 import * as push from "./push.js";
 import * as statement from "./statement.js";
@@ -59,6 +60,11 @@ const recurrencePatch = recurrenceCreate.omit({ kind: true, nature: true, startM
 const simInput = z.object({
   monthlyIncomeCents: positiveCents, monthlyFixedCents: cents, extraCents: z.number().int().default(0),
   initialCashCents: z.number().int().default(0), rolloverMonthly: z.boolean().default(true), includeCards: z.boolean().default(true),
+}).strict();
+const assetIn = z.object({
+  name: text(80), kind: z.enum(["VEICULO", "IMOVEL", "EQUIPAMENTO", "OUTRO"]).optional(), details: z.string().trim().max(200).nullable().optional(),
+  valueCents: cents.nullable().optional(), paidCents: cents.nullable().optional(), acquiredOn: isoDate.nullable().optional(),
+  personId: personRef, notes: z.string().trim().max(300).nullable().optional(), titleIds: z.array(uuid).max(100).optional(),
 }).strict();
 const personCreate = z.object({ name: text(80), relation: z.string().trim().max(40).nullable().optional(), active: z.boolean().optional() }).strict();
 const personPatch = personCreate.partial().strict();
@@ -190,8 +196,8 @@ export function createApp(db: Db, opts: { cronSecret?: string; secureCookies?: b
   const ASSISTANT_ALLOWED: [string, RegExp][] = [
     ["GET", /^\/api\/v1\/auth\/me$/],
     ["GET", new RegExp(`^${ENT}/[a-z0-9/-]+$`)], // leitura de qualquer tela das finanças
-    ["POST", new RegExp(`^${ENT}/(?:titles|titles/convert-debt|titles/[0-9a-f-]{36}/settlements|expenses/quick|incomes/quick|accounts|accounts/[0-9a-f-]{36}/(?:bill|installments)|import/accounts|transfers|contacts|recurrences|recurrences/generate)$`)],
-    ["PATCH", new RegExp(`^${ENT}/(?:titles|accounts|contacts|recurrences)/[0-9a-f-]{36}$`)],
+    ["POST", new RegExp(`^${ENT}/(?:titles|titles/convert-debt|titles/[0-9a-f-]{36}/settlements|expenses/quick|incomes/quick|accounts|accounts/[0-9a-f-]{36}/(?:bill|installments)|import/accounts|transfers|contacts|assets|recurrences|recurrences/generate)$`)],
+    ["PATCH", new RegExp(`^${ENT}/(?:titles|accounts|contacts|assets|recurrences)/[0-9a-f-]{36}$`)],
   ];
   const CONDUCT_ONLY_ALLOWED: [string, RegExp][] = [
     ["GET", /^\/api\/v1\/auth\/me$/], ["POST", /^\/api\/v1\/auth\/password$/], ["POST", /^\/api\/v1\/auth\/2fa\/(setup|enable|disable)$/],
@@ -463,6 +469,11 @@ export function createApp(db: Db, opts: { cronSecret?: string; secureCookies?: b
   v1.get("/:entity/contacts", async c => c.json(await contacts.listContacts(db, c.get("entity"), asOf(c))));
   v1.post("/:entity/contacts", async c => c.json(await contacts.createContact(db, c.get("entity"), await body(c, contactIn)), 201));
   v1.patch("/:entity/contacts/:id", async c => c.json(await contacts.updateContact(db, c.get("entity"), param(c, "id"), await body(c, contactIn.partial()))));
+  // Bens (patrimônio): carro, imóvel... com a barra de quanto já foi pago (dívidas ligadas ao bem).
+  v1.get("/:entity/assets", async c => c.json(await assets.listAssets(db, c.get("entity"))));
+  v1.post("/:entity/assets", async c => { requireAdmin(c); return c.json(await assets.createAsset(db, c.get("entity"), await body(c, assetIn)), 201); });
+  v1.patch("/:entity/assets/:id", async c => { requireAdmin(c); return c.json(await assets.updateAsset(db, c.get("entity"), param(c, "id"), await body(c, assetIn.partial()))); });
+  v1.delete("/:entity/assets/:id", async c => { requireAdmin(c); await assets.deleteAsset(db, c.get("entity"), param(c, "id")); return c.body(null, 204); });
   v1.post("/:entity/titles/convert-debt", async c => {
     const i = await body(c, z.object({ titleIds: z.array(uuid).min(1).max(200) }).strict());
     return c.json(await accounts.convertToDebt(db, c.get("entity"), c.get("user"), i.titleIds));

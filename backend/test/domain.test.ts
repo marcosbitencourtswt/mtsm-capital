@@ -92,3 +92,16 @@ describe("datas", () => {
   });
   it("virada de ano", () => expect(addMonths("2026-12", 1)).toBe("2027-01-01"));
 });
+
+import { assetProgress } from "../src/assets.js";
+describe("bens: barra de pago", () => {
+  it("com dívida ligada: valor − o que falta", () => {
+    expect(assetProgress(2500000, null, 3, 1815000)).toEqual({ paidCents: 685000, progressPct: 27.4, status: "EM_PAGAMENTO" });
+    expect(assetProgress(2500000, null, 3, 0)).toMatchObject({ paidCents: 2500000, progressPct: 100, status: "QUITADO" });
+    expect(assetProgress(1000, null, 1, 5000)).toMatchObject({ paidCents: 0, progressPct: 0 }); // dívida maior que o bem
+  });
+  it("sem dívida: vale o 'já pago'; sem informar, quitado", () => {
+    expect(assetProgress(2500000, 685000, 0, 0)).toMatchObject({ progressPct: 27.4, status: "EM_PAGAMENTO" });
+    expect(assetProgress(null, null, 0, 0)).toMatchObject({ progressPct: 100, status: "QUITADO" });
+  });
+});
