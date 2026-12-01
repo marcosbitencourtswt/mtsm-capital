@@ -1362,6 +1362,10 @@ describe("Chave do assistente (Claude)", () => {
     const k = await req("POST", "/api/v1/admin/assistant-keys", { days: 30 });
     expect(k.status).toBe(201);
     const key = k.json.token as string;
+    const raw = await app.request("/api/v1/admin/assistant-keys", { method: "GET", headers: { cookie } });
+    expect(raw.headers.get("cache-control")).toContain("no-store");
+    const dump = (await req("GET", "/api/v1/admin/backup")).json as { tables: Record<string, unknown> };
+    expect(dump.tables.assistant_key).toBeUndefined();
     expect(key.startsWith("mtsm_asst_")).toBe(true);
     // lê
     expect((await asst("GET", `${P}/accounts`, key)).status).toBe(200);

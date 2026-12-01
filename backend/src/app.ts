@@ -161,6 +161,9 @@ export function createApp(db: Db, opts: { cronSecret?: string; secureCookies?: b
 
   const v1 = new Hono<{ Variables: Vars }>();
 
+  /* ---- Respostas da API nunca ficam em cache (dados financeiros, chaves que aparecem uma vez) ---- */
+  v1.use("*", async (c, next) => { await next(); if (!c.res.headers.get("cache-control")) c.res.headers.set("cache-control", "no-store"); });
+
   /* ---- Proteção CSRF: escrita só da mesma origem ---- */
   v1.use("*", async (c, next) => {
     const origin = c.req.header("origin");

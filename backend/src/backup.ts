@@ -6,7 +6,7 @@
  */
 import type { Db } from "./db.js";
 
-const SKIP_TABLES = new Set(["user_session", "push_key", "push_subscription", "worker_token", "recovery_code", "mfa_challenge", "login_attempt", "receipt_inbox"]);
+const SKIP_TABLES = new Set(["user_session", "push_key", "push_subscription", "worker_token", "assistant_key", "recovery_code", "mfa_challenge", "login_attempt", "receipt_inbox"]);
 const SKIP_COLUMNS: Record<string, string[]> = { app_user: ["password_hash", "totp_secret", "totp_pending", "totp_last_step"] };
 
 export async function dump(db: Db) {
