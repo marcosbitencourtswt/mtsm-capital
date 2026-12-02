@@ -18,15 +18,15 @@ type Q = Db | Tx;
 interface TitleRow {
   id: string; kind: Kind; nature: Nature; counterparty: string; category: string; amount_cents: number;
   interest_model: InterestModel; rate_bp: number; due_date: string | null; start_date: string;
-  competence_month: string | null; recurrence_id: string | null; linked_title_id: string | null; notes: string | null; card_bill_id?: string | null; account_id?: string | null;
+  competence_month: string | null; recurrence_id: string | null; linked_title_id: string | null; notes: string | null; card_bill_id?: string | null; account_id?: string | null; asset_id?: string | null;
   person_id: string | null; person_name: string | null; settled_cents: number;
   created_by: string | null; mandatory: boolean | null;
 }
-const toTitle = (r: TitleRow): Title & { competenceMonth: string | null; recurrenceId: string | null; linkedTitleId: string | null; notes: string | null; personId: string | null; personName: string | null; createdBy: string | null; mandatory: boolean | null; cardBillId: string | null; accountId: string | null } => ({
+const toTitle = (r: TitleRow): Title & { competenceMonth: string | null; recurrenceId: string | null; linkedTitleId: string | null; notes: string | null; personId: string | null; personName: string | null; createdBy: string | null; mandatory: boolean | null; cardBillId: string | null; accountId: string | null; assetId: string | null } => ({
   id: r.id, kind: r.kind, nature: r.nature, counterparty: r.counterparty, category: r.category, amountCents: r.amount_cents,
   interestModel: r.interest_model, rateBp: r.rate_bp, dueDate: r.due_date, startDate: r.start_date,
   competenceMonth: r.competence_month, recurrenceId: r.recurrence_id, linkedTitleId: r.linked_title_id, notes: r.notes,
-  personId: r.person_id, personName: r.person_name, createdBy: r.created_by, mandatory: r.mandatory, cardBillId: r.card_bill_id ?? null, accountId: r.account_id ?? null,
+  personId: r.person_id, personName: r.person_name, createdBy: r.created_by, mandatory: r.mandatory, cardBillId: r.card_bill_id ?? null, accountId: r.account_id ?? null, assetId: r.asset_id ?? null,
 });
 
 const TITLE_SELECT = `
@@ -37,7 +37,7 @@ async function loadViews(q: Q, e: Entity, asOf: string, extra = "", params: unkn
   const { rows } = await q.query<TitleRow>(`${TITLE_SELECT} ${extra} ORDER BY t.due_date NULLS LAST, t.created_at`, [e, ...params]);
   return rows.map(r => ({ ...viewTitle(toTitle(r), r.settled_cents, asOf), ...pick(toTitle(r)) }));
 }
-const pick = (t: ReturnType<typeof toTitle>) => ({ competenceMonth: t.competenceMonth, recurrenceId: t.recurrenceId, linkedTitleId: t.linkedTitleId, notes: t.notes, personId: t.personId, personName: t.personName, createdBy: t.createdBy, mandatory: t.mandatory, cardBillId: t.cardBillId, accountId: t.accountId });
+const pick = (t: ReturnType<typeof toTitle>) => ({ competenceMonth: t.competenceMonth, recurrenceId: t.recurrenceId, linkedTitleId: t.linkedTitleId, notes: t.notes, personId: t.personId, personName: t.personName, createdBy: t.createdBy, mandatory: t.mandatory, cardBillId: t.cardBillId, accountId: t.accountId, assetId: t.assetId });
 
 export async function getTitle(q: Q, e: Entity, id: string, asOf = todaySP()) {
   const [t] = await loadViews(q, e, asOf, "AND t.id = $2", [id]);

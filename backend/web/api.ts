@@ -10,7 +10,7 @@ export interface Title {
   amountCents: number; interestModel: string; rateBp: number; dueDate: string | null; startDate: string;
   interestCents: number; totalCents: number; settledCents: number; openCents: number; status: Status;
   competenceMonth: string | null; recurrenceId: string | null; linkedTitleId: string | null; notes: string | null;
-  personId: string | null; personName: string | null; createdBy: string | null; mandatory: boolean | null; cardBillId?: string | null; accountId?: string | null;
+  personId: string | null; personName: string | null; createdBy: string | null; mandatory: boolean | null; cardBillId?: string | null; accountId?: string | null; assetId?: string | null;
   settlements?: Settlement[];
 }
 export interface Recurrence { id: string; kind: Kind; nature: "EXPENSE" | "INCOME"; description: string; category: string; defaultAmountCents: number | null; dueDay: number | null; startMonth: string; endMonth: string | null; active: boolean; personId: string | null; personName: string | null; }

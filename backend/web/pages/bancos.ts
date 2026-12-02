@@ -33,7 +33,20 @@ export const STRATEGY = { juros: ["Menos juros", "Atrasados e depois os juros ma
 /* ===================== Painel de dívidas ===================== */
 export interface DebtRow { personId: string | null; name: string; owedCents: number; debtOpenCents: number; cardsOpenCents: number; paidCents: number; paidThisMonthCents: number;
   progressPct: number; count: number; overdueCount: number; overdueCents: number; negativados: number; monthlyInterestCents: number; unknownRates: number; savedCents: number; }
-export interface DebtSummary { owners: DebtRow[]; total: DebtRow; }
+export interface Conquest { id: string; name: string; valueCents: number | null; paidCents: number | null; openCents: number; progressPct: number | null; nextDueDate: string | null; nextDueCents: number | null; }
+export interface DebtSummary { owners: DebtRow[]; total: DebtRow; conquests?: Conquest[]; conquestsOpenCents?: number; }
+/** Conquistas em andamento: bens ainda sendo pagos (ex.: o carro). Ficam à parte das dívidas, sem sumir. */
+export function conquestBoard(d: DebtSummary) {
+  const list = d.conquests ?? [];
+  if (!list.length) return "";
+  return `<h3 style="margin-top:20px">Conquistas em andamento</h3>
+  <p class="muted">Bens que você está pagando. Ficam fora do total de dívidas e da ordem para quitar, mas continuam nas contas a pagar.</p>
+  <div class="debts">${list.map(c => { const pct = c.progressPct ?? 0; return `<button type="button" class="card debt" data-goto="bens" title="Ver em Bens">
+    <span class="l">Conquista</span><span class="v">${esc(c.name)}</span>
+    <div class="bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Pago"><i style="width:${Math.min(100, pct)}%"></i></div>
+    <span class="meta"><span><b>${pct.toLocaleString("pt-BR")}%</b> pago${c.paidCents != null && c.valueCents != null ? ` (${money(c.paidCents)} de ${money(c.valueCents)})` : ""}</span>
+      <span>Falta <b>${money(c.openCents)}</b></span>${c.nextDueDate ? `<span>Próxima <b>${money(c.nextDueCents ?? 0)}</b> em ${br(c.nextDueDate)}</span>` : ""}</span></button>`; }).join("")}</div>`;
+}
 export function debtBoard(d: DebtSummary) {
   if (!d.total.count && !d.total.paidCents) return "";
   const box = (r: DebtRow, total = false) => `<${total ? "div" : "button type=\"button\""} class="card debt${total ? " total" : ""}" ${total ? "" : `data-bkowner="${r.personId ?? "none"}" data-goto="bancos" title="Ver dívidas de ${esc(r.name)}"`}>
@@ -112,11 +125,13 @@ export async function dividasPage() {
   const [accs, ds, po, cts, pays] = await Promise.all([api<Acc[]>("/accounts"), api<DebtSummary>("/debts/summary"), api<Payoff>(`/payoff-order?strategy=${st.bkStrategy}`),
     api<Contact[]>("/contacts").catch(() => [] as Contact[]), api<Title[]>("/titles?kind=PAYABLE&status=open").catch(() => [] as Title[])]);
   const loans = accs.filter(a => a.active && a.type === "LOAN");
-  const open = loans.filter(a => a.openCount > 0 || a.pending).sort((x, y) => (x.nextDueDate ?? "9999").localeCompare(y.nextDueDate ?? "9999"));
-  const done = loans.filter(a => a.openCount === 0 && !a.pending);
+  // Produto cujas parcelas em aberto pagam um bem (ex.: carro) vai para "Conquistas em andamento".
+  const forAsset = (a: Acc) => { const ps = pays.filter(t => t.accountId === a.id); return ps.length > 0 && ps.every(t => !!t.assetId); };
+  const open = loans.filter(a => (a.openCount > 0 || a.pending) && !forAsset(a)).sort((x, y) => (x.nextDueDate ?? "9999").localeCompare(y.nextDueDate ?? "9999"));
+  const done = loans.filter(a => a.openCount === 0 && !a.pending && !forAsset(a));
   const contact = new Map(cts.map(c => [c.name.toLowerCase(), c]));
   // Dívidas soltas: contas a pagar marcadas como dívida mas sem produto (ex.: antigas).
-  const loose = pays.filter(t => t.nature === "DEBT" && !t.accountId);
+  const loose = pays.filter(t => t.nature === "DEBT" && !t.accountId && !t.assetId);
   const loanItem = (a: Acc) => {
     const c = contact.get((a.institution ?? "").toLowerCase());
     const parts = pays.filter(t => t.accountId === a.id).sort((x, y) => (x.dueDate ?? "9999").localeCompare(y.dueDate ?? "9999"));
@@ -138,9 +153,10 @@ export async function dividasPage() {
   };
   const total = open.reduce((t, a) => t + a.openCents, 0) + loose.reduce((t, x) => t + x.openCents, 0);
   return `<div class="row spread"><h2>Dívidas</h2><button data-newdebt>+ Dívida</button></div>
-  <p class="muted">Empréstimos de bancos, apps e pessoas. Total em aberto: <b class="neg">${money(total)}</b>. Faturas de cartão ficam em <button class="ghost sm" data-goto="bancos">Bancos</button>.</p>
+  <p class="muted">Empréstimos de bancos, apps e pessoas. Total em aberto: <b class="neg">${money(total)}</b>${ds.conquestsOpenCents ? ` (fora ${money(ds.conquestsOpenCents)} das conquistas em andamento, logo abaixo)` : ""}. Faturas de cartão ficam em <button class="ghost sm" data-goto="bancos">Bancos</button>.</p>
   ${debtBoard(ds)}
   <div class="list" style="margin-top:12px">${open.map(loanItem).join("") || `<div class="empty">Nenhuma dívida em aberto.</div>`}</div>
+  ${conquestBoard(ds)}
   ${loose.length ? `<h3 style="margin-top:20px">Outras dívidas</h3><div class="list">${loose.map(t => `<div class="item"><div class="head"><span class="who bank-row">${bankBadge(t.counterparty)}<span>${esc(t.counterparty)}</span></span><span class="amt">${money(t.openCents)}</span></div>
     <div class="meta">${t.dueDate ? `<span class="muted">vence ${br(t.dueDate)}</span>${(d => d ? `<span class="chip ${d.cls}">⏳ ${d.txt}</span>` : "")(daysLeft(t.dueDate))}` : `<span class="muted">sem data</span>`}</div>
     <div class="actions"><button class="sm" data-pay="${t.id}">Pagar</button><button class="ghost sm" data-edit="${t.id}">Editar</button></div></div>`).join("")}</div>` : ""}

@@ -6,6 +6,7 @@
  */
 import type { Db } from "./db.js";
 import { withTx } from "./db.js";
+import { listAssets } from "./assets.js";
 import { AppError, createRecurrence, quickExpense, pgToAppError, type Entity, type RecurrenceInput } from "./service.js";
 import type { SessionUser } from "./auth.js";
 import { todaySP, dueDateFor, addMonths } from "./domain/finance.js";
@@ -130,9 +131,9 @@ export async function createTransfer(db: Db, e: Entity, u: SessionUser, i: { fro
 
 /* ---------- Visões ---------- */
 interface OpenTitle { id: string; counterparty: string; nature: string; category: string; amount_cents: number; due_date: string | null; person_id: string | null;
-  account_id: string | null; interest_model: string; rate_bp: number; settled: number; installment_no: number | null; installment_total: number | null; negativado: boolean; }
+  account_id: string | null; asset_id: string | null; interest_model: string; rate_bp: number; settled: number; installment_no: number | null; installment_total: number | null; negativado: boolean; }
 async function openPayables(db: Db, e: Entity): Promise<(OpenTitle & { open: number })[]> {
-  const rows = (await db.query(`SELECT t.id, t.counterparty, t.nature, t.category, t.amount_cents, t.due_date::text AS due_date, t.person_id, t.account_id,
+  const rows = (await db.query(`SELECT t.id, t.counterparty, t.nature, t.category, t.amount_cents, t.due_date::text AS due_date, t.person_id, t.account_id, t.asset_id,
       t.interest_model, t.rate_bp, t.installment_no, t.installment_total, t.negativado,
       COALESCE((SELECT sum(s.amount_cents) FROM settlement s WHERE s.title_id = t.id AND s.deleted_at IS NULL), 0)::bigint AS settled
     FROM title t WHERE t.entity_code = $1 AND t.kind = 'PAYABLE' AND t.deleted_at IS NULL`, [e])).rows as OpenTitle[];
@@ -216,6 +217,8 @@ export async function payoffOrder(db: Db, e: Entity, personId?: string | null, a
   const items = (await openPayables(db, e))
     .filter(t => t.nature === "DEBT" || t.nature === "CARD" || (t.due_date && t.due_date < asOf))
     .filter(t => personId === undefined || (t.person_id ?? null) === personId)
+    // Dívida que paga um bem (ex.: o carro) é "conquista em andamento": tem plano próprio e não entra na fila de quitação.
+    .filter(t => !t.asset_id)
     .map(t => {
       const acc = t.account_id ? accounts.get(t.account_id) : undefined;
       const rate = acc?.monthlyRateBp ?? (t.rate_bp ? t.rate_bp : null);
@@ -262,7 +265,7 @@ export async function debtSummary(db: Db, e: Entity, asOf = todaySP()) {
             COALESCE(sum(s.amount_cents) FILTER (WHERE s.method = 'DISCOUNT'), 0)::bigint AS saved,
             COALESCE(sum(s.amount_cents) FILTER (WHERE s.paid_on >= date_trunc('month', $2::date) AND s.method <> 'DISCOUNT'), 0)::bigint AS month
      FROM settlement s JOIN title t ON t.id = s.title_id
-     WHERE t.entity_code = $1 AND t.kind = 'PAYABLE' AND t.nature IN ('DEBT', 'CARD') AND s.deleted_at IS NULL AND t.deleted_at IS NULL AND s.paid_on <= $2::date
+     WHERE t.entity_code = $1 AND t.kind = 'PAYABLE' AND t.nature IN ('DEBT', 'CARD') AND t.asset_id IS NULL AND s.deleted_at IS NULL AND t.deleted_at IS NULL AND s.paid_on <= $2::date
      GROUP BY t.person_id`, [e, asOf])).rows;
   const people = (await db.query<{ id: string; name: string }>("SELECT id, name FROM person WHERE entity_code = $1", [e])).rows;
   const nameOf = (id: string | null) => (id ? people.find(p => p.id === id)?.name ?? "?" : "Casa / dos dois");
@@ -287,7 +290,10 @@ export async function debtSummary(db: Db, e: Entity, asOf = todaySP()) {
     return t;
   }, empty(null, "Total"));
   total.progressPct = pct(total);
-  return { asOf, owners, total };
+  // Conquistas em andamento: bens ainda em pagamento, à parte das dívidas (separado, não escondido).
+  const conquests = (await listAssets(db, e)).filter(a => a.status === "EM_PAGAMENTO")
+    .map(a => ({ id: a.id, name: a.name, valueCents: a.valueCents, paidCents: a.paidCents, openCents: a.openCents, progressPct: a.progressPct, nextDueDate: a.nextDueDate, nextDueCents: a.nextDueCents }));
+  return { asOf, owners, total, conquests, conquestsOpenCents: conquests.reduce((s, c) => s + c.openCents, 0) };
 }
 
 /* ---------- Transferências: lista, correção e exclusão (fica no registro de alterações) ---------- */

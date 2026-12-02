@@ -1408,6 +1408,14 @@ describe("Bens", () => {
     expect(await get("Carro B")).toMatchObject({ status: "EM_PAGAMENTO", paidCents: 685000, openCents: 1815000, progressPct: 27.4, nextDueDate: "2027-06-02" });
     await req("POST", `${P}/titles/${ids[0]}/settlements`, { amountCents: 400000, paidOn: "2027-06-02" });
     expect(await get("Carro B")).toMatchObject({ paidCents: 1085000, progressPct: 43.4, nextDueDate: "2027-07-02" });
+    // separado, não escondido: fora do total de dívidas e da fila de quitação; aparece como conquista; segue nas contas a pagar
+    const ds = (await req("GET", `${P}/debts/summary`)).json as { total: { owedCents: number }; conquests: { name: string; openCents: number }[]; conquestsOpenCents: number };
+    expect(ds.conquests.find(c => c.name === "Carro B")!.openCents).toBe(1415000);
+    expect(ds.conquestsOpenCents).toBeGreaterThanOrEqual(1415000);
+    const po = (await req("GET", `${P}/payoff-order`)).json as { items: { titleId: string }[] };
+    expect(po.items.some(i => ids.includes(i.titleId))).toBe(false);
+    const open = (await req("GET", `${P}/titles?kind=PAYABLE&status=open`)).json as { id: string; assetId: string | null }[];
+    expect(open.find(t => t.id === ids[1])!.assetId).toBe(b.json.id);
     // desligar uma dívida e manter as outras
     await req("PATCH", `${P}/assets/${b.json.id}`, { titleIds: ids.slice(0, 2) });
     expect((await get("Carro B")).titles).toHaveLength(2);
