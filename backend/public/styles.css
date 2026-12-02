@@ -152,6 +152,8 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--space-5) var(--space-6)
 .alert.danger { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
 .alert.danger b { color: var(--danger); }
 .alert.ok { background: var(--success-soft); border-color: transparent; color: var(--success); }
+.alert.warn { background: var(--warning-soft); border-color: transparent; color: var(--warning); }
+.alert.warn b { color: var(--warning); }
 
 /* ---------- Formulários ---------- */
 .form { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); align-items: end; }

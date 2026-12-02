@@ -1,5 +1,5 @@
 /** Bens: o que a família tem e, se ainda está pagando, a barra de quanto já foi pago. */
-import { api, type Title } from "../api.js";
+import { api, getEntity, type Title } from "../api.js";
 import { isAdmin, openDialog, str, toast, centsOf, personOptions } from "../core.js";
 import { esc, money, br, moneyInput } from "../fmt.js";
 
@@ -37,7 +37,9 @@ export async function bensPage() {
         <button class="ghost sm" data-delasset="${a.id}">Excluir</button></div>` : ""}
     </div>`;
   };
-  return `<div class="row spread"><h2>Bens</h2>${isAdmin() ? "<button data-newasset>+ Bem</button>" : ""}</div>
+  const pj = getEntity() === "byte4tech";
+  return `${pj ? `<div class="alert warn">Você está na <b>Byte4Tech (empresa)</b>. Os bens da família (carro, casa) ficam em <b>Pessoal</b>: troque no seletor no alto do menu. Aqui entram só bens da empresa (ex.: notebook).</div>` : ""}
+  <div class="row spread"><h2>Bens</h2>${isAdmin() ? "<button data-newasset>+ Bem</button>" : ""}</div>
   <p class="muted">O que é da família. Se ainda está pagando, ligue as dívidas ao bem: a barra anda sozinha a cada pagamento.</p>
   ${list.length ? `<div class="card"><span class="meta">Bens <b>${money(total)}</b>${known.length < list.length ? ` (+${list.length - known.length} sem valor)` : ""}
     · Falta pagar <b>${money(owed)}</b> · Já é seu <b>${money(Math.max(0, total - owed))}</b></span></div>` : ""}
@@ -55,9 +57,9 @@ async function assetForm(a?: Asset) {
     <div><label>Comprado em (opcional)</label><input name="acq" type="date" value="${esc(a?.acquiredOn)}"></div>
     <div class="full"><label>Dívidas que pagam este bem</label>
       ${debts.length ? `<div class="conv">${debts.map(t => `<label class="inline"><input type="checkbox" name="t" value="${t.id}" ${linked.has(t.id) ? "checked" : ""}>
-        <span><b>${esc(t.counterparty)}</b> ${money(t.openCents)} · ${br(t.dueDate)}${t.notes ? ` · <span class="muted">${esc(t.notes)}</span>` : ""}</span></label>`).join("")}</div>` : `<p class="muted">Nenhuma dívida em aberto.</p>`}
-      <p class="muted">Com dívida ligada, o "já pago" é calculado: valor − o que falta nas dívidas.</p></div>
-    <div><label>Já paguei (R$, só sem dívida ligada)</label><input name="paid" inputmode="decimal" value="${a?.titles.length || a?.paidCents == null ? "" : moneyInput(a.paidCents)}"></div>
+        <span><b>${esc(t.counterparty)}</b> ${money(t.openCents)} · ${br(t.dueDate)}${t.notes ? ` · <span class="muted">${esc(t.notes)}</span>` : ""}</span></label>`).join("")}</div>` : `<p class="muted">Nenhuma dívida em aberto ${getEntity() === "byte4tech" ? "na Byte4Tech. Os bens da família ficam em Pessoal." : "para ligar."}</p>`}
+      <p class="muted">Marque as dívidas que pagam este bem (ex.: as parcelas com quem vendeu). O app calcula sozinho: já pago = valor − o que falta nelas.</p></div>
+    <div><label>Já paguei (R$) · só se as dívidas não estão no app</label><input name="paid" inputmode="decimal" value="${a?.titles.length || a?.paidCents == null ? "" : moneyInput(a.paidCents)}"></div>
     <div class="full"><label>Observação (opcional)</label><input name="notes" maxlength="300" value="${esc(a?.notes)}"></div>`;
 }
 const assetBody = (f: FormData) => ({
