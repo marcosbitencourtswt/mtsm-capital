@@ -32,8 +32,13 @@ export const menu = (open: boolean) => { side.classList.toggle("open", open); sc
 $("#menu-btn").addEventListener("click", () => menu(true));
 scrim.addEventListener("click", () => menu(false));
 
+/** Telas só da família: na Byte4Tech (que só recebe, paga imposto e repassa) elas somem do menu. */
+const PF_ONLY: Tab[] = ["bens", "combinados", "ranking", "pedidos"];
 export async function render() {
   if (st.me?.conductOnly && st.tab !== "combinados" && st.tab !== "pedidos") st.tab = "combinados";
+  const pj = getEntity() === "byte4tech" && !st.me?.conductOnly;
+  if (!st.me?.conductOnly) document.querySelectorAll<HTMLButtonElement>("#tabs button[data-tab]").forEach(b => { if (PF_ONLY.includes(b.dataset.tab as Tab)) b.hidden = pj; });
+  if (pj && PF_ONLY.includes(st.tab)) { st.tab = "painel"; history.replaceState(null, "", "#painel"); }
   document.querySelectorAll<HTMLButtonElement>("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === st.tab));
   if (moreBox.querySelector(`[data-tab="${st.tab}"]`)) setMore(true);
   $("#page-title").textContent = TITLES[st.tab]; document.title = `${TITLES[st.tab]} · NOFINANCE`;
